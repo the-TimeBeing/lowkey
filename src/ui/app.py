@@ -1,0 +1,714 @@
+"""DearPyGui Node Editor UI for Lowkey"""
+import dearpygui.dearpygui as dpg
+from typing import Dict, List, Optional, Tuple, Type
+import json
+import os
+
+from src.audio.engine import AudioEngine
+from src.audio.nodes import (
+    AudioNode, NodeParameter, ParameterType,
+    InputNode, OutputNode, GainNode, 
+    DistortionNode, LowPassNode, PitchShiftNode
+)
+from src.graph.graph import AudioGraph, Connection
+
+
+# Node type registry
+NODE_REGISTRY: Dict[str, Type[AudioNode]] = {
+    "input": InputNode,
+    "output": OutputNode,
+    "gain": GainNode,
+    "distortion": DistortionNode,
+    "lowpass": LowPassNode,
+    "pitch_shift": PitchShiftNode,
+}
+
+# Colors for different node types
+NODE_COLORS = {
+    "input": (100, 200, 100),      # Green
+    "output": (200, 100, 100),     # Red
+    "gain": (100, 150, 200),       # Blue
+    "distortion": (200, 150, 100), # Orange
+    "lowpass": (150, 100, 200),    # Purple
+    "pitch_shift": (200, 200, 100) # Yellow
+}
+
+
+class LowkeyApp:
+    """Main application class for Lowkey audio processor"""
+    
+    def __init__(self):
+        self.graph = AudioGraph()
+        self.engine = AudioEngine(self.graph)
+        
+        # UI state
+        self._selected_node_id: Optional[str] = None
+        self._node_ui_map: Dict[str, int] = {}  # audio node id -> dpg node id
+        self._link_ui_map: Dict[Tuple[str, str], int] = {}  # (src, dst) -> dpg link id
+        self._attribute_map: Dict[int, Tuple[str, bool]] = {}  # dpg attr id -> (node_id, is_output)
+        
+        # Window IDs
+        self._main_window = None
+        self._node_editor = None
+        self._inspector_window = None
+        
+    def setup(self):
+        """Initialize DearPyGui context and create UI"""
+        dpg.create_context()
+        
+        # Register fonts
+        self._setup_theme()
+        
+        # Create windows
+        self._create_node_palette()
+        self._create_node_editor()
+        self._create_inspector()
+        self._create_menu_bar()
+        self._create_control_panel()
+        
+        # Setup viewport
+        dpg.create_viewport(
+            title="Lowkey - Node-Based Voice Processor",
+            width=1400,
+            height=900
+        )
+        dpg.setup_dearpygui()
+        
+        # Set callbacks
+        self.engine.set_level_callback(self._update_levels)
+    
+    def _setup_theme(self):
+        """Setup the application theme"""
+        with dpg.theme() as global_theme:
+            with dpg.theme_component(dpg.mvAll):
+                dpg.add_theme_color(dpg.mvThemeCol_WindowBg, (30, 30, 35, 255))
+                dpg.add_theme_color(dpg.mvThemeCol_TitleBg, (40, 40, 50, 255))
+                dpg.add_theme_color(dpg.mvThemeCol_TitleBgActive, (50, 50, 65, 255))
+                dpg.add_theme_color(dpg.mvThemeCol_Button, (60, 60, 75, 255))
+                dpg.add_theme_color(dpg.mvThemeCol_ButtonHovered, (80, 80, 100, 255))
+                dpg.add_theme_color(dpg.mvThemeCol_FrameBg, (45, 45, 55, 255))
+                dpg.add_theme_color(dpg.mvThemeCol_SliderGrab, (100, 150, 200, 255))
+                dpg.add_theme_style(dpg.mvStyleVar_WindowRounding, 5)
+                dpg.add_theme_style(dpg.mvStyleVar_FrameRounding, 3)
+        dpg.bind_theme(global_theme)
+        
+        # Node editor specific theme
+        with dpg.theme() as self._node_theme:
+            with dpg.theme_component(dpg.mvNodeEditor):
+                dpg.add_theme_color(dpg.mvNodeCol_NodeBackground, (50, 50, 60, 200), category=dpg.mvThemeCat_Nodes)
+                dpg.add_theme_color(dpg.mvNodeCol_NodeBackgroundHovered, (60, 60, 75, 200), category=dpg.mvThemeCat_Nodes)
+                dpg.add_theme_color(dpg.mvNodeCol_NodeBackgroundSelected, (70, 70, 90, 200), category=dpg.mvThemeCat_Nodes)
+                dpg.add_theme_color(dpg.mvNodeCol_TitleBar, (70, 130, 180, 255), category=dpg.mvThemeCat_Nodes)
+                dpg.add_theme_color(dpg.mvNodeCol_TitleBarHovered, (80, 145, 200, 255), category=dpg.mvThemeCat_Nodes)
+                dpg.add_theme_color(dpg.mvNodeCol_TitleBarSelected, (90, 160, 220, 255), category=dpg.mvThemeCat_Nodes)
+                dpg.add_theme_color(dpg.mvNodeCol_Link, (100, 180, 255, 255), category=dpg.mvThemeCat_Nodes)
+                dpg.add_theme_color(dpg.mvNodeCol_LinkHovered, (140, 200, 255, 255), category=dpg.mvThemeCat_Nodes)
+                dpg.add_theme_color(dpg.mvNodeCol_LinkSelected, (180, 220, 255, 255), category=dpg.mvThemeCat_Nodes)
+                dpg.add_theme_color(dpg.mvNodeCol_Pin, (150, 200, 250, 255), category=dpg.mvThemeCat_Nodes)
+                dpg.add_theme_color(dpg.mvNodeCol_PinHovered, (200, 225, 255, 255), category=dpg.mvThemeCat_Nodes)
+                dpg.add_theme_style(dpg.mvNodeStyleVar_NodeCornerRounding, 5, category=dpg.mvThemeCat_Nodes)
+                dpg.add_theme_style(dpg.mvNodeStyleVar_NodePadding, 8, 8, category=dpg.mvThemeCat_Nodes)
+    
+    def _create_menu_bar(self):
+        """Create the main menu bar"""
+        with dpg.viewport_menu_bar():
+            with dpg.menu(label="File"):
+                dpg.add_menu_item(label="New", callback=self._on_new)
+                dpg.add_menu_item(label="Open...", callback=self._on_open)
+                dpg.add_menu_item(label="Save...", callback=self._on_save)
+                dpg.add_separator()
+                dpg.add_menu_item(label="Exit", callback=self._on_exit)
+            
+            with dpg.menu(label="Audio"):
+                dpg.add_menu_item(label="Start", callback=self._on_audio_start)
+                dpg.add_menu_item(label="Stop", callback=self._on_audio_stop)
+                dpg.add_separator()
+                dpg.add_text("Select devices in Input/Output node inspectors")
+            
+            with dpg.menu(label="Help"):
+                dpg.add_menu_item(label="About", callback=self._on_about)
+    
+    def _populate_output_menu(self):
+        """Legacy method - output menu moved to inspector"""
+        pass
+    
+    def _create_control_panel(self):
+        """Create the control panel with play/stop and meters"""
+        with dpg.window(
+            label="Control Panel",
+            width=1380,
+            height=70,
+            pos=(10, 25),
+            no_resize=True,
+            no_move=True,
+            no_collapse=True,
+            no_close=True,
+            no_title_bar=True
+        ):
+            with dpg.group(horizontal=True):
+                # Transport controls
+                dpg.add_button(label="Start", callback=self._on_audio_start, width=80)
+                dpg.add_button(label="Stop", callback=self._on_audio_stop, width=80)
+                
+                dpg.add_spacer(width=20)
+                
+                # Status
+                self._status_text = dpg.add_text("Status: Stopped", color=(200, 200, 200))
+                
+                dpg.add_spacer(width=20)
+                
+                # Level meters
+                dpg.add_text("Input:")
+                self._input_meter = dpg.add_progress_bar(default_value=0, width=120)
+                
+                dpg.add_spacer(width=10)
+                
+                dpg.add_text("Output:")
+                self._output_meter = dpg.add_progress_bar(default_value=0, width=120)
+                
+                dpg.add_spacer(width=20)
+                
+                # Latency display
+                latency = self.engine.get_latency()
+                self._latency_text = dpg.add_text(f"Latency: {latency:.1f}ms")
+    
+    def _create_node_palette(self):
+        """Create the left panel with draggable node types"""
+        with dpg.window(
+            label="Node Palette",
+            width=180,
+            height=760,
+            pos=(10, 100),
+            no_resize=True,
+            no_move=True,
+            no_collapse=True,
+            no_close=True
+        ):
+            dpg.add_text("Click to add nodes", color=(150, 150, 150))
+            dpg.add_separator()
+            dpg.add_spacer(height=10)
+            
+            # Node type buttons
+            for node_type, node_class in NODE_REGISTRY.items():
+                color = NODE_COLORS.get(node_type, (150, 150, 150))
+                
+                with dpg.group():
+                    dpg.add_button(
+                        label=f"+ {node_class.display_name}",
+                        callback=self._on_add_node,
+                        user_data=node_type,
+                        width=160
+                    )
+                    dpg.add_spacer(height=5)
+    
+    def _create_node_editor(self):
+        """Create the main node editor canvas"""
+        with dpg.window(
+            label="Node Graph",
+            width=920,
+            height=760,
+            pos=(200, 100),
+            no_resize=True,
+            no_move=True,
+            no_collapse=True,
+            no_close=True
+        ) as self._main_window:
+            
+            # Help text
+            dpg.add_text("Click link to select, then Delete key to remove", color=(120, 120, 120))
+            
+            with dpg.node_editor(
+                callback=self._on_link_created,
+                delink_callback=self._on_link_deleted,
+                minimap=True,
+                minimap_location=dpg.mvNodeMiniMap_Location_BottomRight
+            ) as self._node_editor:
+                dpg.bind_item_theme(self._node_editor, self._node_theme)
+        
+        # Register keyboard handler for Delete key
+        with dpg.handler_registry():
+            dpg.add_key_press_handler(dpg.mvKey_Delete, callback=self._on_delete_key_pressed)
+    
+    def _create_inspector(self):
+        """Create the right panel for node parameter editing"""
+        with dpg.window(
+            label="Inspector",
+            width=270,
+            height=760,
+            pos=(1130, 100),
+            no_resize=True,
+            no_move=True,
+            no_collapse=True,
+            no_close=True
+        ) as self._inspector_window:
+            self._inspector_content = dpg.add_group()
+            self._update_inspector()
+    
+    def _on_add_node(self, sender, app_data, user_data):
+        """Handle adding a new node from the palette"""
+        node_type = user_data
+        node_class = NODE_REGISTRY.get(node_type)
+        
+        if not node_class:
+            return
+        
+        try:
+            node = node_class()
+            node.position = (300, 200)  # Default position
+            self.graph.add_node(node)
+            self._create_ui_node(node)
+            
+        except ValueError as e:
+            # Singleton already exists
+            print(f"Cannot add node: {e}")
+    
+    def _create_ui_node(self, node: AudioNode):
+        """Create a DearPyGui node for an audio node"""
+        color = NODE_COLORS.get(node.node_type, (150, 150, 150))
+        
+        with dpg.node(
+            label=node.display_name,
+            pos=node.position,
+            parent=self._node_editor
+        ) as dpg_node:
+            
+            # Apply color theme to this node
+            with dpg.theme() as node_theme:
+                with dpg.theme_component(dpg.mvNode):
+                    dpg.add_theme_color(dpg.mvNodeCol_TitleBar, (*color, 255), category=dpg.mvThemeCat_Nodes)
+                    dpg.add_theme_color(dpg.mvNodeCol_TitleBarHovered, tuple(min(c + 20, 255) for c in color) + (255,), category=dpg.mvThemeCat_Nodes)
+                    dpg.add_theme_color(dpg.mvNodeCol_TitleBarSelected, tuple(min(c + 40, 255) for c in color) + (255,), category=dpg.mvThemeCat_Nodes)
+            dpg.bind_item_theme(dpg_node, node_theme)
+            
+            # Input attribute (if node has inputs)
+            if node.num_inputs > 0:
+                with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Input) as attr:
+                    dpg.add_text("Audio In")
+                    self._attribute_map[attr] = (node.id, False)
+            
+            # Output attribute (if node has outputs)
+            if node.num_outputs > 0:
+                with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Output) as attr:
+                    dpg.add_text("Audio Out")
+                    self._attribute_map[attr] = (node.id, True)
+        
+        self._node_ui_map[node.id] = dpg_node
+        
+        # Set up click handler for selection
+        with dpg.item_handler_registry() as handler:
+            dpg.add_item_clicked_handler(callback=self._on_node_clicked, user_data=node.id)
+        dpg.bind_item_handler_registry(dpg_node, handler)
+    
+    def _on_node_clicked(self, sender, app_data, user_data):
+        """Handle node selection"""
+        self._selected_node_id = user_data
+        self._update_inspector()
+    
+    def _on_link_created(self, sender, app_data):
+        """Handle creating a connection between nodes"""
+        attr1, attr2 = app_data
+        
+        if attr1 not in self._attribute_map or attr2 not in self._attribute_map:
+            print(f"Unknown attributes: {attr1}, {attr2}")
+            return
+        
+        node1_id, node1_is_output = self._attribute_map[attr1]
+        node2_id, node2_is_output = self._attribute_map[attr2]
+        
+        # Determine which is source (output) and which is target (input)
+        if node1_is_output and not node2_is_output:
+            # attr1 is output, attr2 is input - correct order
+            src_node_id, dst_node_id = node1_id, node2_id
+            src_attr, dst_attr = attr1, attr2
+        elif node2_is_output and not node1_is_output:
+            # attr2 is output, attr1 is input - swap
+            src_node_id, dst_node_id = node2_id, node1_id
+            src_attr, dst_attr = attr2, attr1
+        else:
+            # Invalid: both outputs or both inputs
+            print("Invalid connection: must connect output to input")
+            return
+        
+        # Create connection in graph
+        if self.graph.connect(src_node_id, dst_node_id):
+            # Create the visual link in DearPyGui
+            link_id = dpg.add_node_link(src_attr, dst_attr, parent=self._node_editor)
+            self._link_ui_map[(src_node_id, dst_node_id)] = link_id
+        else:
+            print(f"Connection failed (cycle or already connected)")
+    
+    def _on_link_deleted(self, sender, app_data):
+        """Handle deleting a connection"""
+        link_id = app_data
+        
+        # Find which connection this link represents
+        for (src_id, dst_id), stored_link_id in list(self._link_ui_map.items()):
+            if stored_link_id == link_id:
+                # Remove from graph
+                self.graph.disconnect(src_id, dst_id)
+                del self._link_ui_map[(src_id, dst_id)]
+                break
+    
+    def _on_delete_key_pressed(self, sender, app_data):
+        """Handle Delete key press - remove selected links"""
+        # Get selected links from node editor
+        selected_links = dpg.get_selected_links(self._node_editor)
+        
+        for link_id in selected_links:
+            # Find and remove the connection
+            for (src_id, dst_id), stored_link_id in list(self._link_ui_map.items()):
+                if stored_link_id == link_id:
+                    # Remove from graph
+                    self.graph.disconnect(src_id, dst_id)
+                    del self._link_ui_map[(src_id, dst_id)]
+                    # Remove visual link
+                    dpg.delete_item(link_id)
+                    break
+    
+    def _update_inspector(self):
+        """Update the inspector panel for the selected node"""
+        # Clear existing content
+        dpg.delete_item(self._inspector_content, children_only=True)
+        
+        if not self._selected_node_id:
+            with dpg.group(parent=self._inspector_content):
+                dpg.add_text("Select a node to edit", color=(150, 150, 150))
+            return
+        
+        node = self.graph.get_node(self._selected_node_id)
+        if not node:
+            return
+        
+        with dpg.group(parent=self._inspector_content):
+            # Node title
+            dpg.add_text(node.display_name, color=(200, 220, 255))
+            dpg.add_separator()
+            dpg.add_spacer(height=10)
+            
+            # Special handling for Input node - show input device selector
+            if node.node_type == "input":
+                self._create_input_device_selector()
+                dpg.add_spacer(height=10)
+                dpg.add_separator()
+                dpg.add_spacer(height=10)
+            
+            # Special handling for Output node - show output device selector
+            if node.node_type == "output":
+                self._create_output_device_selector()
+                dpg.add_spacer(height=10)
+                dpg.add_separator()
+                dpg.add_spacer(height=10)
+            
+            # Parameters
+            for param_def in node.get_parameter_definitions():
+                self._create_parameter_control(node, param_def)
+                dpg.add_spacer(height=5)
+            
+            dpg.add_spacer(height=20)
+            dpg.add_separator()
+            dpg.add_spacer(height=10)
+            
+            # Delete button (not for input/output nodes)
+            if not node.singleton:
+                dpg.add_button(
+                    label="Delete Node",
+                    callback=self._on_delete_selected_node,
+                    width=250
+                )
+    
+    def _create_input_device_selector(self):
+        """Create input device selector in inspector"""
+        dpg.add_text("Input Device")
+        
+        devices = self.engine.get_input_devices()
+        current_device = self.engine.get_current_input_device()
+        
+        # Build device list for combo
+        device_names = []
+        current_name = "(Select device)"
+        
+        for device in devices:
+            name = f"{device['name']} ({device.get('hostapi_name', '')})"
+            device_names.append(name)
+            if device['index'] == current_device:
+                current_name = name
+        
+        if not device_names:
+            device_names = ["(No devices found)"]
+        
+        dpg.add_combo(
+            items=device_names,
+            default_value=current_name,
+            callback=self._on_inspector_input_device_changed,
+            user_data=devices,
+            width=250
+        )
+    
+    def _create_output_device_selector(self):
+        """Create output device selector in inspector"""
+        dpg.add_text("Output Device")
+        
+        # Get compatible outputs based on current input
+        current_input = self.engine.get_current_input_device()
+        devices = self.engine.get_output_devices(for_input_device=current_input)
+        current_device = self.engine.get_current_output_device()
+        
+        # Build device list for combo
+        device_names = []
+        current_name = "(Select device)"
+        
+        if not devices and current_input is None:
+            device_names = ["(Select input device first)"]
+        elif not devices:
+            device_names = ["(No compatible devices)"]
+        else:
+            for device in devices:
+                name = f"{device['name']} ({device.get('hostapi_name', '')})"
+                device_names.append(name)
+                if device['index'] == current_device:
+                    current_name = name
+        
+        dpg.add_combo(
+            items=device_names,
+            default_value=current_name,
+            callback=self._on_inspector_output_device_changed,
+            user_data=devices,
+            width=250
+        )
+        
+        if current_input is None:
+            dpg.add_text("(Select input first)", color=(200, 150, 100))
+    
+    def _on_inspector_input_device_changed(self, sender, app_data, user_data):
+        """Handle input device selection from inspector"""
+        devices = user_data
+        selected_name = app_data
+        
+        for device in devices:
+            name = f"{device['name']} ({device.get('hostapi_name', '')})"
+            if name == selected_name:
+                self.engine.set_input_device(device['index'])
+                # Refresh inspector to update output device list if output node is selected
+                # But we're on input node, so just update menus
+                self._populate_output_menu()
+                break
+    
+    def _on_inspector_output_device_changed(self, sender, app_data, user_data):
+        """Handle output device selection from inspector"""
+        devices = user_data
+        selected_name = app_data
+        
+        for device in devices:
+            name = f"{device['name']} ({device.get('hostapi_name', '')})"
+            if name == selected_name:
+                self.engine.set_output_device(device['index'])
+                break
+    
+    def _create_parameter_control(self, node: AudioNode, param: NodeParameter):
+        """Create a UI control for a node parameter"""
+        current_value = node.get_parameter(param.name)
+        
+        dpg.add_text(param.name.replace("_", " ").title())
+        
+        if param.param_type == ParameterType.FLOAT:
+            dpg.add_slider_float(
+                default_value=current_value,
+                min_value=param.min_value or 0,
+                max_value=param.max_value or 1,
+                callback=lambda s, a, u: self._on_param_changed(u[0], u[1], a),
+                user_data=(node.id, param.name),
+                width=250,
+                format=f"%.2f {param.unit}"
+            )
+        
+        elif param.param_type == ParameterType.INT:
+            dpg.add_slider_int(
+                default_value=current_value,
+                min_value=int(param.min_value or 0),
+                max_value=int(param.max_value or 100),
+                callback=lambda s, a, u: self._on_param_changed(u[0], u[1], a),
+                user_data=(node.id, param.name),
+                width=250
+            )
+        
+        elif param.param_type == ParameterType.BOOL:
+            dpg.add_checkbox(
+                default_value=current_value,
+                callback=lambda s, a, u: self._on_param_changed(u[0], u[1], a),
+                user_data=(node.id, param.name)
+            )
+        
+        elif param.param_type == ParameterType.CHOICE:
+            if param.choices:
+                dpg.add_combo(
+                    items=param.choices,
+                    default_value=current_value,
+                    callback=lambda s, a, u: self._on_param_changed(u[0], u[1], a),
+                    user_data=(node.id, param.name),
+                    width=250
+                )
+    
+    def _on_param_changed(self, node_id: str, param_name: str, value):
+        """Handle parameter value changes"""
+        node = self.graph.get_node(node_id)
+        if node:
+            node.set_parameter(param_name, value)
+    
+    def _on_delete_selected_node(self, sender, app_data):
+        """Delete the currently selected node"""
+        if not self._selected_node_id:
+            return
+        
+        node = self.graph.get_node(self._selected_node_id)
+        if node and node.singleton:
+            return  # Can't delete singleton nodes
+        
+        # Remove UI node
+        if self._selected_node_id in self._node_ui_map:
+            dpg.delete_item(self._node_ui_map[self._selected_node_id])
+            del self._node_ui_map[self._selected_node_id]
+        
+        # Remove from graph
+        self.graph.remove_node(self._selected_node_id)
+        
+        self._selected_node_id = None
+        self._update_inspector()
+    
+    def _update_levels(self, input_level: float, output_level: float):
+        """Update level meters (called from audio thread)"""
+        try:
+            # Convert to 0-1 range (assuming input is RMS 0-1)
+            dpg.set_value(self._input_meter, min(input_level * 3, 1.0))
+            dpg.set_value(self._output_meter, min(output_level * 3, 1.0))
+        except Exception:
+            pass
+    
+    def _on_audio_start(self, sender=None, app_data=None):
+        """Start audio processing"""
+        # Check if graph is valid
+        is_valid, error = self.graph.is_valid()
+        if not is_valid:
+            dpg.set_value(self._status_text, f"Status: {error}")
+            return
+        
+        # Check if devices are selected
+        if self.engine.get_current_input_device() is None:
+            dpg.set_value(self._status_text, "Status: Select input device first")
+            return
+        if self.engine.get_current_output_device() is None:
+            dpg.set_value(self._status_text, "Status: Select output device first")
+            return
+        
+        if self.engine.start():
+            dpg.set_value(self._status_text, "Status: Running")
+        else:
+            dpg.set_value(self._status_text, "Status: Failed - try different devices")
+    
+    def _on_audio_stop(self, sender=None, app_data=None):
+        """Stop audio processing"""
+        self.engine.stop()
+        dpg.set_value(self._status_text, "Status: Stopped")
+        dpg.set_value(self._input_meter, 0)
+        dpg.set_value(self._output_meter, 0)
+    
+    def _on_new(self, sender=None, app_data=None):
+        """Create a new empty graph"""
+        self._on_audio_stop()
+        
+        # Clear UI nodes
+        for dpg_node in self._node_ui_map.values():
+            dpg.delete_item(dpg_node)
+        self._node_ui_map.clear()
+        self._attribute_map.clear()
+        
+        # Clear graph
+        self.graph.clear()
+        self._selected_node_id = None
+        self._update_inspector()
+    
+    def _on_save(self, sender=None, app_data=None):
+        """Save the current graph"""
+        # Update node positions from UI
+        for node_id, dpg_node in self._node_ui_map.items():
+            node = self.graph.get_node(node_id)
+            if node:
+                pos = dpg.get_item_pos(dpg_node)
+                node.position = tuple(pos)
+        
+        # Show file dialog
+        with dpg.file_dialog(
+            label="Save Graph",
+            callback=self._do_save,
+            width=600,
+            height=400,
+            default_filename="graph.json"
+        ):
+            dpg.add_file_extension(".json")
+    
+    def _do_save(self, sender, app_data):
+        """Actually save the file"""
+        if app_data['file_path_name']:
+            self.graph.save(app_data['file_path_name'])
+    
+    def _on_open(self, sender=None, app_data=None):
+        """Open a saved graph"""
+        with dpg.file_dialog(
+            label="Open Graph",
+            callback=self._do_open,
+            width=600,
+            height=400
+        ):
+            dpg.add_file_extension(".json")
+    
+    def _do_open(self, sender, app_data):
+        """Actually open the file"""
+        if not app_data['file_path_name']:
+            return
+        
+        self._on_new()  # Clear current graph
+        
+        # Load graph
+        self.graph = AudioGraph.load(app_data['file_path_name'], NODE_REGISTRY)
+        self.engine.graph = self.graph
+        
+        # Recreate UI nodes
+        for node in self.graph.get_all_nodes():
+            self._create_ui_node(node)
+        
+        # Recreate connections visually
+        # Note: DearPyGui links are created by the user, so we'd need to
+        # programmatically create them, which is complex. For now, the
+        # graph structure is loaded correctly, visual links need re-connecting.
+    
+    def _on_exit(self, sender=None, app_data=None):
+        """Exit the application"""
+        self._on_audio_stop()
+        dpg.stop_dearpygui()
+    
+    def _on_about(self, sender=None, app_data=None):
+        """Show about dialog"""
+        with dpg.window(
+            label="About Lowkey",
+            modal=True,
+            width=400,
+            height=200,
+            pos=(500, 350)
+        ):
+            dpg.add_text("Lowkey - Node-Based Voice Processor")
+            dpg.add_text("Version 0.1.0")
+            dpg.add_spacer(height=20)
+            dpg.add_text("A real-time audio processing application")
+            dpg.add_text("with a visual node-based interface.")
+            dpg.add_spacer(height=20)
+            dpg.add_button(label="Close", callback=lambda: dpg.delete_item(dpg.last_container()))
+    
+    def run(self):
+        """Run the application main loop"""
+        dpg.show_viewport()
+        dpg.start_dearpygui()
+        self.cleanup()
+    
+    def cleanup(self):
+        """Clean up resources"""
+        self.engine.stop()
+        dpg.destroy_context()
