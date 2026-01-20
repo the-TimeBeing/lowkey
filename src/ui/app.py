@@ -3,6 +3,8 @@ import dearpygui.dearpygui as dpg
 from typing import Dict, List, Optional, Tuple, Type
 import json
 import os
+import tkinter as tk
+from tkinter import filedialog
 
 from src.audio.engine import AudioEngine
 from src.audio.nodes import (
@@ -51,6 +53,8 @@ class LowkeyApp:
         self._main_window = None
         self._node_editor = None
         self._inspector_window = None
+        self._control_panel = None
+        self._palette_window = None
         
     def setup(self):
         """Initialize DearPyGui context and create UI"""
@@ -70,12 +74,64 @@ class LowkeyApp:
         dpg.create_viewport(
             title="Lowkey - Node-Based Voice Processor",
             width=1400,
-            height=900
+            height=900,
+            min_width=900,
+            min_height=600
         )
         dpg.setup_dearpygui()
         
         # Set callbacks
         self.engine.set_level_callback(self._update_levels)
+        dpg.set_viewport_resize_callback(self._on_viewport_resize)
+    
+    def _on_viewport_resize(self, sender, app_data):
+        """Handle viewport resize - update panel positions and sizes"""
+        self._update_layout()
+    
+    def _update_layout(self):
+        """Update panel positions and sizes based on viewport size"""
+        vp_width = dpg.get_viewport_client_width()
+        vp_height = dpg.get_viewport_client_height()
+        
+        if vp_width <= 0 or vp_height <= 0:
+            return
+        
+        menu_height = 22
+        control_height = 100
+        palette_width = 180
+        inspector_width = 270
+        padding = 5
+        
+        # Control panel
+        dpg.configure_item(self._control_panel,
+                          pos=(padding, menu_height),
+                          width=vp_width - padding * 2,
+                          height=control_height)
+        
+        # Content area
+        content_top = menu_height + control_height + padding
+        content_height = vp_height - content_top - padding
+        
+        # Palette
+        dpg.configure_item(self._palette_window,
+                          pos=(padding, content_top),
+                          width=palette_width,
+                          height=content_height)
+        
+        # Inspector
+        inspector_x = vp_width - inspector_width - padding
+        dpg.configure_item(self._inspector_window,
+                          pos=(inspector_x, content_top),
+                          width=inspector_width,
+                          height=content_height)
+        
+        # Graph (center)
+        graph_x = padding + palette_width + padding
+        graph_width = vp_width - palette_width - inspector_width - padding * 4
+        dpg.configure_item(self._main_window,
+                          pos=(graph_x, content_top),
+                          width=graph_width,
+                          height=content_height)
     
     def _setup_theme(self):
         """Setup the application theme"""
@@ -119,12 +175,7 @@ class LowkeyApp:
                 dpg.add_separator()
                 dpg.add_menu_item(label="Exit", callback=self._on_exit)
             
-            with dpg.menu(label="Audio"):
-                dpg.add_menu_item(label="Start", callback=self._on_audio_start)
-                dpg.add_menu_item(label="Stop", callback=self._on_audio_stop)
-                dpg.add_separator()
-                dpg.add_text("Select devices in Input/Output node inspectors")
-            
+        
             with dpg.menu(label="Help"):
                 dpg.add_menu_item(label="About", callback=self._on_about)
     
@@ -134,96 +185,84 @@ class LowkeyApp:
     
     def _create_control_panel(self):
         """Create the control panel with play/stop and meters"""
-        with dpg.window(
+        self._control_panel = dpg.add_window(
             label="Control Panel",
             width=1380,
-            height=70,
-            pos=(10, 25),
+            height=35,
+            pos=(5, 22),
             no_resize=True,
             no_move=True,
             no_collapse=True,
             no_close=True,
-            no_title_bar=True
-        ):
-            with dpg.group(horizontal=True):
-                # Transport controls
-                dpg.add_button(label="Start", callback=self._on_audio_start, width=80)
-                dpg.add_button(label="Stop", callback=self._on_audio_stop, width=80)
-                
-                dpg.add_spacer(width=20)
-                
-                # Status
-                self._status_text = dpg.add_text("Status: Stopped", color=(200, 200, 200))
-                
-                dpg.add_spacer(width=20)
-                
-                # Level meters
-                dpg.add_text("Input:")
-                self._input_meter = dpg.add_progress_bar(default_value=0, width=120)
-                
-                dpg.add_spacer(width=10)
-                
-                dpg.add_text("Output:")
-                self._output_meter = dpg.add_progress_bar(default_value=0, width=120)
-                
-                dpg.add_spacer(width=20)
-                
-                # Latency display
-                latency = self.engine.get_latency()
-                self._latency_text = dpg.add_text(f"Latency: {latency:.1f}ms")
+            no_title_bar=True,
+            no_scrollbar=True
+        )
+        
+        with dpg.group(horizontal=True, parent=self._control_panel):
+            dpg.add_button(label="Start", callback=self._on_audio_start, width=60)
+            dpg.add_button(label="Stop", callback=self._on_audio_stop, width=60)
+            dpg.add_spacer(width=15)
+            self._status_text = dpg.add_text("Status: Stopped", color=(200, 200, 200))
+            dpg.add_spacer(width=15)
+            dpg.add_text("In:")
+            self._input_meter = dpg.add_progress_bar(default_value=0, width=100)
+            dpg.add_spacer(width=8)
+            dpg.add_text("Out:")
+            self._output_meter = dpg.add_progress_bar(default_value=0, width=100)
+            dpg.add_spacer(width=15)
+            latency = self.engine.get_latency()
+            self._latency_text = dpg.add_text(f"Latency: {latency:.1f}ms")
     
     def _create_node_palette(self):
         """Create the left panel with draggable node types"""
-        with dpg.window(
-            label="Node Palette",
+        self._palette_window = dpg.add_window(
+            label="Nodes",
             width=180,
             height=760,
-            pos=(10, 100),
+            pos=(5, 62),
             no_resize=True,
             no_move=True,
             no_collapse=True,
             no_close=True
-        ):
-            dpg.add_text("Click to add nodes", color=(150, 150, 150))
+        )
+        
+        with dpg.group(parent=self._palette_window):
+            dpg.add_text("Click to add", color=(150, 150, 150))
             dpg.add_separator()
-            dpg.add_spacer(height=10)
+            dpg.add_spacer(height=5)
             
-            # Node type buttons
             for node_type, node_class in NODE_REGISTRY.items():
-                color = NODE_COLORS.get(node_type, (150, 150, 150))
-                
-                with dpg.group():
-                    dpg.add_button(
-                        label=f"+ {node_class.display_name}",
-                        callback=self._on_add_node,
-                        user_data=node_type,
-                        width=160
-                    )
-                    dpg.add_spacer(height=5)
+                dpg.add_button(
+                    label=f"+ {node_class.display_name}",
+                    callback=self._on_add_node,
+                    user_data=node_type,
+                    width=-1
+                )
+                dpg.add_spacer(height=3)
     
     def _create_node_editor(self):
         """Create the main node editor canvas"""
-        with dpg.window(
-            label="Node Graph",
+        self._main_window = dpg.add_window(
+            label="Graph",
             width=920,
             height=760,
-            pos=(200, 100),
+            pos=(190, 62),
             no_resize=True,
             no_move=True,
             no_collapse=True,
             no_close=True
-        ) as self._main_window:
-            
-            # Help text
-            dpg.add_text("Click link to select, then Delete key to remove", color=(120, 120, 120))
-            
-            with dpg.node_editor(
-                callback=self._on_link_created,
-                delink_callback=self._on_link_deleted,
-                minimap=True,
-                minimap_location=dpg.mvNodeMiniMap_Location_BottomRight
-            ) as self._node_editor:
-                dpg.bind_item_theme(self._node_editor, self._node_theme)
+        )
+        
+        dpg.add_text("Select node/link + Delete to remove", color=(120, 120, 120), parent=self._main_window)
+        
+        self._node_editor = dpg.add_node_editor(
+            callback=self._on_link_created,
+            delink_callback=self._on_link_deleted,
+            minimap=True,
+            minimap_location=dpg.mvNodeMiniMap_Location_BottomRight,
+            parent=self._main_window
+        )
+        dpg.bind_item_theme(self._node_editor, self._node_theme)
         
         # Register keyboard handler for Delete key
         with dpg.handler_registry():
@@ -231,18 +270,19 @@ class LowkeyApp:
     
     def _create_inspector(self):
         """Create the right panel for node parameter editing"""
-        with dpg.window(
+        self._inspector_window = dpg.add_window(
             label="Inspector",
             width=270,
             height=760,
-            pos=(1130, 100),
+            pos=(1120, 62),
             no_resize=True,
             no_move=True,
             no_collapse=True,
             no_close=True
-        ) as self._inspector_window:
-            self._inspector_content = dpg.add_group()
-            self._update_inspector()
+        )
+        
+        self._inspector_content = dpg.add_group(parent=self._inspector_window)
+        self._update_inspector()
     
     def _on_add_node(self, sender, app_data, user_data):
         """Handle adding a new node from the palette"""
@@ -350,20 +390,54 @@ class LowkeyApp:
                 break
     
     def _on_delete_key_pressed(self, sender, app_data):
-        """Handle Delete key press - remove selected links"""
-        # Get selected links from node editor
+        """Handle Delete key press - remove selected nodes and links"""
+        # Delete selected links
         selected_links = dpg.get_selected_links(self._node_editor)
-        
         for link_id in selected_links:
-            # Find and remove the connection
             for (src_id, dst_id), stored_link_id in list(self._link_ui_map.items()):
                 if stored_link_id == link_id:
-                    # Remove from graph
                     self.graph.disconnect(src_id, dst_id)
                     del self._link_ui_map[(src_id, dst_id)]
-                    # Remove visual link
                     dpg.delete_item(link_id)
                     break
+        
+        # Delete selected nodes
+        selected_nodes = dpg.get_selected_nodes(self._node_editor)
+        for dpg_node_id in selected_nodes:
+            # Find audio node ID
+            audio_node_id = None
+            for node_id, ui_node_id in list(self._node_ui_map.items()):
+                if ui_node_id == dpg_node_id:
+                    audio_node_id = node_id
+                    break
+            
+            if not audio_node_id:
+                continue
+                
+            node = self.graph.get_node(audio_node_id)
+            if node and node.singleton:
+                continue  # Can't delete Input/Output nodes
+            
+            # Remove connections
+            for (src_id, dst_id), link_id in list(self._link_ui_map.items()):
+                if src_id == audio_node_id or dst_id == audio_node_id:
+                    self.graph.disconnect(src_id, dst_id)
+                    dpg.delete_item(link_id)
+                    del self._link_ui_map[(src_id, dst_id)]
+            
+            # Remove from attribute map
+            for attr_id, (node_id, _) in list(self._attribute_map.items()):
+                if node_id == audio_node_id:
+                    del self._attribute_map[attr_id]
+            
+            # Remove UI node and graph node
+            dpg.delete_item(dpg_node_id)
+            del self._node_ui_map[audio_node_id]
+            self.graph.remove_node(audio_node_id)
+            
+            if self._selected_node_id == audio_node_id:
+                self._selected_node_id = None
+                self._update_inspector()
     
     def _update_inspector(self):
         """Update the inspector panel for the selected node"""
@@ -627,7 +701,7 @@ class LowkeyApp:
         self._update_inspector()
     
     def _on_save(self, sender=None, app_data=None):
-        """Save the current graph"""
+        """Save the current graph using native file dialog"""
         # Update node positions from UI
         for node_id, dpg_node in self._node_ui_map.items():
             node = self.graph.get_node(node_id)
@@ -635,50 +709,61 @@ class LowkeyApp:
                 pos = dpg.get_item_pos(dpg_node)
                 node.position = tuple(pos)
         
-        # Show file dialog
-        with dpg.file_dialog(
-            label="Save Graph",
-            callback=self._do_save,
-            width=600,
-            height=400,
-            default_filename="graph.json"
-        ):
-            dpg.add_file_extension(".json")
-    
-    def _do_save(self, sender, app_data):
-        """Actually save the file"""
-        if app_data['file_path_name']:
-            self.graph.save(app_data['file_path_name'])
+        # Native Windows file dialog
+        root = tk.Tk()
+        root.withdraw()
+        root.attributes('-topmost', True)
+        
+        filepath = filedialog.asksaveasfilename(
+            title="Save Graph",
+            defaultextension=".json",
+            filetypes=[("JSON files", "*.json"), ("All files", "*.*")],
+            initialfile="graph.json"
+        )
+        root.destroy()
+        
+        if filepath:
+            self.graph.save(filepath)
+            dpg.set_value(self._status_text, f"Saved: {os.path.basename(filepath)}")
     
     def _on_open(self, sender=None, app_data=None):
-        """Open a saved graph"""
-        with dpg.file_dialog(
-            label="Open Graph",
-            callback=self._do_open,
-            width=600,
-            height=400
-        ):
-            dpg.add_file_extension(".json")
-    
-    def _do_open(self, sender, app_data):
-        """Actually open the file"""
-        if not app_data['file_path_name']:
+        """Open a saved graph using native file dialog"""
+        root = tk.Tk()
+        root.withdraw()
+        root.attributes('-topmost', True)
+        
+        filepath = filedialog.askopenfilename(
+            title="Open Graph",
+            filetypes=[("JSON files", "*.json"), ("All files", "*.*")]
+        )
+        root.destroy()
+        
+        if not filepath:
             return
         
         self._on_new()  # Clear current graph
         
         # Load graph
-        self.graph = AudioGraph.load(app_data['file_path_name'], NODE_REGISTRY)
+        self.graph = AudioGraph.load(filepath, NODE_REGISTRY)
         self.engine.graph = self.graph
         
         # Recreate UI nodes
         for node in self.graph.get_all_nodes():
             self._create_ui_node(node)
         
-        # Recreate connections visually
-        # Note: DearPyGui links are created by the user, so we'd need to
-        # programmatically create them, which is complex. For now, the
-        # graph structure is loaded correctly, visual links need re-connecting.
+        # Recreate visual connections
+        for conn in self.graph.get_connections():
+            src_attr = dst_attr = None
+            for attr_id, (node_id, is_output) in self._attribute_map.items():
+                if node_id == conn.source_node_id and is_output:
+                    src_attr = attr_id
+                elif node_id == conn.target_node_id and not is_output:
+                    dst_attr = attr_id
+            if src_attr and dst_attr:
+                link_id = dpg.add_node_link(src_attr, dst_attr, parent=self._node_editor)
+                self._link_ui_map[(conn.source_node_id, conn.target_node_id)] = link_id
+        
+        dpg.set_value(self._status_text, f"Loaded: {os.path.basename(filepath)}")
     
     def _on_exit(self, sender=None, app_data=None):
         """Exit the application"""
