@@ -511,15 +511,26 @@ class LowkeyApp:
         devices = self.engine.get_input_devices()
         current_device = self.engine.get_current_input_device()
         
-        # Build device list for combo
+        # Build device list for combo - consolidate redundant API names
         device_names = []
         current_name = "(Select device)"
         
+        # Group devices by name, removing API prefix duplication
+        seen_names = set()
         for device in devices:
-            name = f"{device['name']} ({device.get('hostapi_name', '')})"
-            device_names.append(name)
-            if device['index'] == current_device:
-                current_name = name
+            device_name = device['name'].strip()
+            # Remove leading API names to consolidate duplicates
+            if device_name.startswith(('MME: ', 'DirectSound: ', 'WASAPI: ', 'WDM-KS: ')):
+                # Extract just the device name part
+                device_name = device_name.split(': ', 1)[1] if ': ' in device_name else device_name
+            
+            # Avoid showing same device multiple times across different APIs
+            if device_name not in seen_names or len(devices) <= 3:  # Show all if few devices
+                name = device_name
+                device_names.append(name)
+                seen_names.add(device_name)
+                if device['index'] == current_device:
+                    current_name = name
         
         if not device_names:
             device_names = ["(No devices found)"]
@@ -541,7 +552,7 @@ class LowkeyApp:
         devices = self.engine.get_output_devices(for_input_device=current_input)
         current_device = self.engine.get_current_output_device()
         
-        # Build device list for combo
+        # Build device list for combo - consolidate redundant API names
         device_names = []
         current_name = "(Select device)"
         
@@ -550,11 +561,22 @@ class LowkeyApp:
         elif not devices:
             device_names = ["(No compatible devices)"]
         else:
+            # Group devices by name, removing API prefix duplication
+            seen_names = set()
             for device in devices:
-                name = f"{device['name']} ({device.get('hostapi_name', '')})"
-                device_names.append(name)
-                if device['index'] == current_device:
-                    current_name = name
+                device_name = device['name'].strip()
+                # Remove leading API names to consolidate duplicates
+                if device_name.startswith(('MME: ', 'DirectSound: ', 'WASAPI: ', 'WDM-KS: ')):
+                    # Extract just the device name part
+                    device_name = device_name.split(': ', 1)[1] if ': ' in device_name else device_name
+                
+                # Avoid showing same device multiple times
+                if device_name not in seen_names or len(devices) <= 3:
+                    name = device_name
+                    device_names.append(name)
+                    seen_names.add(device_name)
+                    if device['index'] == current_device:
+                        current_name = name
         
         dpg.add_combo(
             items=device_names,
@@ -599,25 +621,42 @@ class LowkeyApp:
         dpg.add_text(param.name.replace("_", " ").title())
         
         if param.param_type == ParameterType.FLOAT:
-            dpg.add_slider_float(
-                default_value=current_value,
-                min_value=param.min_value or 0,
-                max_value=param.max_value or 1,
-                callback=lambda s, a, u: self._on_param_changed(u[0], u[1], a),
-                user_data=(node.id, param.name),
-                width=250,
-                format=f"%.2f {param.unit}"
-            )
+            # Create slider with input field next to it
+            with dpg.group(horizontal=True, width=250):
+                dpg.add_slider_float(
+                    default_value=current_value,
+                    min_value=param.min_value or 0,
+                    max_value=param.max_value or 1,
+                    callback=lambda s, a, u: self._on_param_changed(u[0], u[1], a),
+                    user_data=(node.id, param.name),
+                    width=180
+                )
+                dpg.add_input_float(
+                    default_value=current_value,
+                    callback=lambda s, a, u: self._on_param_changed(u[0], u[1], a),
+                    user_data=(node.id, param.name),
+                    width=60,
+                    step=0,
+                    format=f"%.2f"
+                )
         
         elif param.param_type == ParameterType.INT:
-            dpg.add_slider_int(
-                default_value=current_value,
-                min_value=int(param.min_value or 0),
-                max_value=int(param.max_value or 100),
-                callback=lambda s, a, u: self._on_param_changed(u[0], u[1], a),
-                user_data=(node.id, param.name),
-                width=250
-            )
+            with dpg.group(horizontal=True, width=250):
+                dpg.add_slider_int(
+                    default_value=current_value,
+                    min_value=int(param.min_value or 0),
+                    max_value=int(param.max_value or 100),
+                    callback=lambda s, a, u: self._on_param_changed(u[0], u[1], a),
+                    user_data=(node.id, param.name),
+                    width=180
+                )
+                dpg.add_input_int(
+                    default_value=current_value,
+                    callback=lambda s, a, u: self._on_param_changed(u[0], u[1], a),
+                    user_data=(node.id, param.name),
+                    width=60,
+                    step=0
+                )
         
         elif param.param_type == ParameterType.BOOL:
             dpg.add_checkbox(

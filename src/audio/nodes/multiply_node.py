@@ -9,6 +9,10 @@ class MultiplyNode(AudioNode):
     """
     Multiply (VCA) node - scales audio by a control signal or static gain.
     
+    Has 2 inputs:
+    - Input 0: Audio signal to be scaled
+    - Input 1: Modulation/control signal (0-1 range)
+    
     Can be used for:
     - Amplitude modulation (when driven by an LFO or envelope)
     - Voltage-controlled amplifier (VCA)
@@ -17,7 +21,7 @@ class MultiplyNode(AudioNode):
     
     node_type = "multiply"
     display_name = "Multiply / VCA"
-    num_inputs = 1
+    num_inputs = 2  # Signal + modulation input
     num_outputs = 1
     singleton = False
     
@@ -38,8 +42,10 @@ class MultiplyNode(AudioNode):
         """
         Multiply the input signal by the amount parameter.
         
-        In a multi-input graph context, this would receive modulation on a second input.
-        For now, uses the static 'amount' parameter.
+        In a multi-input graph context:
+        - The graph engine will route two inputs here
+        - For now, this uses the static 'amount' parameter
+        - Future: use second input as modulation signal
         """
         amount = self.get_parameter("amount")
         

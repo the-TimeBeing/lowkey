@@ -163,8 +163,15 @@ class AudioEngine:
         
         This runs in a separate thread and must be fast!
         """
+        # Detailed status reporting
         if status:
-            print(f"Audio status: {status}")
+            status_str = str(status)
+            if 'input overflow' in status_str.lower():
+                print(f"WARNING: Audio input overflow (likely USB or CPU overload)")
+            elif 'output underflow' in status_str.lower():
+                print(f"WARNING: Audio output underflow (processing too slow or buffer too small)")
+            else:
+                print(f"Audio status: {status}")
         
         with self._lock:
             try:
@@ -179,6 +186,9 @@ class AudioEngine:
                 
                 # Process through graph
                 output_mono = self.graph.process(input_mono, self.sample_rate)
+                
+                # Ensure output is within valid range
+                output_mono = np.clip(output_mono, -1.0, 1.0)
                 
                 # Calculate output level (RMS)
                 self._output_level = float(np.sqrt(np.mean(output_mono ** 2)))

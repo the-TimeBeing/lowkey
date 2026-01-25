@@ -26,6 +26,11 @@ The entry point for audio into the processing graph. Captures audio from your se
 **Audio Effect:**  
 When in microphone mode, passes your audio unchanged. Test signal modes generate mathematically perfect waveforms for effect testing.
 
+**Waveform Transformation:**
+- Sine wave → Sine wave (unchanged in microphone mode)
+- Square wave → Square wave (unchanged)
+- Any input → Mathematically perfect waveform (in test modes)
+
 ---
 
 ### Output Node
@@ -43,6 +48,11 @@ The exit point for audio from the processing graph. Routes the processed audio t
 
 **Audio Effect:**  
 Scales the audio amplitude and optionally prevents clipping via soft saturation (tanh). No sonic coloration when clipping is disabled.
+
+**Waveform Transformation:**
+- Sine wave → Sine wave (attenuated by volume, possibly soft-clipped)
+- Square wave → Square wave (attenuated, soft edges if clipping active)
+- Any waveform → Same shape at lower amplitude (clipping prevents extreme peaks)
 
 ---
 
@@ -73,6 +83,11 @@ Peaks are reduced; sustained quiet parts remain untouched. Fast attack smooths o
 - **Control peaks:** Ratio 6–8:1, attack 5 ms, release 100 ms
 - **Pumping/Electronic:** Ratio 8–16:1, attack 2 ms, release 50 ms
 
+**Waveform Transformation:**
+- Sine wave → Sine wave (peaks reduced, envelope flattened)
+- Square wave → Square wave (amplitude clamped at threshold)
+- Complex waveform → Same shape with peaks "squashed" toward threshold
+
 ---
 
 ## Filtering & EQ
@@ -97,6 +112,11 @@ Frequencies below cutoff are passed; frequencies above are progressively attenua
 - **Warm/dark vocal:** Cutoff 3000–5000 Hz, Q 0.707
 - **Dull/telephone effect:** Cutoff 1000 Hz, Q 0.707
 - **Formant peak:** Cutoff 2500 Hz, Q 3–5
+
+**Waveform Transformation:**
+- Sine wave → Sine wave (volume reduced if above cutoff)
+- Square wave → Rounded wave (edges smoothed, harmonics removed)
+- Complex waveform → Smooth, blurred version (high frequencies removed)
 
 ---
 
@@ -125,6 +145,11 @@ Each band boosts or cuts energy around a frequency. Low Q affects a wide range; 
 - **Remove muddiness:** Band at 200–300 Hz, –3–6 dB
 - **Enhance warmth:** Band at 100–200 Hz, +2–4 dB
 
+**Waveform Transformation:**
+- Sine wave → Sine wave (possibly boosted or reduced depending on band)
+- Square wave → Square wave (harmonics at EQ frequencies boosted or cut)
+- Complex waveform → Same shape with specific frequencies emphasized/diminished
+
 ---
 
 ## Time-Based Effects
@@ -151,6 +176,11 @@ Short delays (< 50 ms) create doubling/chorus without distinct echoes. Longer de
 - **Slap echo:** Time 150–300 ms, feedback 0.2–0.4, mix 0.3–0.5
 - **Infinite repeats:** Time 500 ms, feedback 0.7+, mix 0.5 (use with caution!)
 
+**Waveform Transformation:**
+- Sine wave → Sine wave + delayed copies (creates phase shift and comb filtering)
+- Square wave → Square wave (copies begin after delay, interference patterns possible)
+- Any waveform → Original + echoes (time-smeared version)
+
 ---
 
 ## Saturation & Distortion
@@ -176,6 +206,11 @@ Drive boosts the signal; it's then "soft-clipped" via tanh, adding harmonic colo
 - **Warmth:** Drive 1–3, tone 0.5–0.7, output 0 dB
 - **Aggressive saturation:** Drive 5–10, tone 0.3, output –3 dB
 - **Subtle polish:** Drive 1.5, tone 0.8, output 0 dB
+
+**Waveform Transformation:**
+- Sine wave → Sine wave (gentle compression, added harmonics)
+- Square wave → Square wave (softer edges, subtle rounding)
+- Complex waveform → Same shape (peaks gently compressed, added warmth)
 
 ---
 
@@ -205,6 +240,12 @@ Transforms the waveform nonlinearly, adding harmonics. Soft clip is musical; har
 - **Heavy distortion:** Type hard_clip, drive 10, mix 1.0, output –6 dB
 - **Vintage/lo-fi:** Type foldback, drive 5, mix 0.5
 
+**Waveform Transformation:**
+- Sine wave (soft_clip) → Sine with flattened peaks (smooth nonlinearity)
+- Sine wave (hard_clip) → Clipped sine (flat tops, harsh edges)
+- Sine wave (foldback) → Clipped sine wrapped back (sawtooth-like)
+- Square wave → Heavily distorted (all modes add complex harmonics)
+
 ---
 
 ## Audio Mixing & Modulation
@@ -229,6 +270,11 @@ Sums inputs arithmetically. If normalized, the output is scaled to fit within th
 - Combining multiple input sources
 - Creating parallel compression chains
 
+**Waveform Transformation:**
+- Sine A + Sine B → Sum wave (same frequency: larger sine or beat pattern if frequencies differ)
+- Square A + Square B → Richer waveform (harmonics combine)
+- Any + Any → Combined waveform (sum of all input shapes)
+
 ---
 
 ### Multiply / VCA (Voltage-Controlled Amplifier)
@@ -250,6 +296,11 @@ Multiplies every sample by the amount. Output is soft-clipped to prevent excessi
 - Volume control
 - Preparation for later LFO/envelope modulation
 - Parallel path level adjustment
+
+**Waveform Transformation:**
+- Sine wave → Sine wave (smaller amplitude, soft-clipped if output excessive)
+- Square wave → Square wave (attenuated)
+- Any waveform → Same shape at different volume
 
 ---
 
