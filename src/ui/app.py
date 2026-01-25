@@ -10,7 +10,9 @@ from src.audio.engine import AudioEngine
 from src.audio.nodes import (
     AudioNode, NodeParameter, ParameterType,
     InputNode, OutputNode, GainNode, 
-    DistortionNode, LowPassNode, PitchShiftNode
+    DistortionNode, LowPassNode, PitchShiftNode,
+    CompressorNode, ParametricEQNode, AddNode,
+    MultiplyNode, DelayNode, SaturationNode
 )
 from src.graph.graph import AudioGraph, Connection
 
@@ -23,6 +25,12 @@ NODE_REGISTRY: Dict[str, Type[AudioNode]] = {
     "distortion": DistortionNode,
     "lowpass": LowPassNode,
     "pitch_shift": PitchShiftNode,
+    "compressor": CompressorNode,
+    "parametric_eq": ParametricEQNode,
+    "add": AddNode,
+    "multiply": MultiplyNode,
+    "delay": DelayNode,
+    "saturation": SaturationNode,
 }
 
 # Colors for different node types
@@ -32,7 +40,13 @@ NODE_COLORS = {
     "gain": (100, 150, 200),       # Blue
     "distortion": (200, 150, 100), # Orange
     "lowpass": (150, 100, 200),    # Purple
-    "pitch_shift": (200, 200, 100) # Yellow
+    "pitch_shift": (200, 200, 100), # Yellow
+    "compressor": (180, 150, 200),  # Light purple
+    "parametric_eq": (150, 180, 200), # Light blue
+    "add": (200, 180, 100),         # Light orange
+    "multiply": (180, 200, 150),    # Light green
+    "delay": (200, 200, 150),       # Light yellow
+    "saturation": (200, 150, 150),  # Light red
 }
 
 

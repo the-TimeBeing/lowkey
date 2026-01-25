@@ -63,6 +63,7 @@ class DelayNode(AudioNode):
         buffer_size = int(np.ceil(sample_rate * time_ms / 1000.0))
         buffer_size = max(1, min(buffer_size, sample_rate * 10))  # Cap at 10 seconds
         
+        # Reallocate buffer if size changed
         if self._buffer is None or buffer_size != self._buffer_size:
             self._buffer = np.zeros(buffer_size, dtype=np.float32)
             self._write_pos = 0

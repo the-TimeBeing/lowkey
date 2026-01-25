@@ -145,16 +145,16 @@ class ParametricEQNode(AudioNode):
             if sos is None:
                 continue
             
-            # Initialize state if needed
+            # Initialize state if needed (use first sample for continuity)
             if self._filter_states[band_idx] is None:
-                self._filter_states[band_idx] = scipy_signal.sosfilt_zi(sos)
+                self._filter_states[band_idx] = scipy_signal.sosfilt_zi(sos) * output[0]
             
             try:
                 # Apply filter with state continuity
                 output, self._filter_states[band_idx] = scipy_signal.sosfilt(
                     sos,
                     output,
-                    zi=self._filter_states[band_idx] * output[0]
+                    zi=self._filter_states[band_idx]
                 )
                 output = output.astype(np.float32)
             except Exception:

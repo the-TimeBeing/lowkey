@@ -19,9 +19,17 @@ A local, real-time, node-based audio processing application for live voice manip
 | **Input** | Audio source (microphone or test signals) |
 | **Output** | Audio destination (speakers/headphones) |
 | **Gain** | Volume control with mute option |
-| **Distortion** | Soft clip, hard clip, or foldback distortion |
+| **Compressor** | Dynamic range control with threshold, ratio, attack, release |
+| **Parametric EQ** | 2–4 bands of peaking filters for tone shaping |
 | **Low-Pass Filter** | Remove high frequencies with adjustable cutoff and resonance |
+| **Delay** | Echo/doubling effect with feedback and mix |
+| **Saturation** | Smooth harmonic warmth via soft clipping |
+| **Distortion** | Harsh nonlinear distortion (soft, hard, or foldback) |
 | **Pitch Shift** | Shift pitch up or down by semitones |
+| **Mix / Add** | Combine multiple audio signals |
+| **Multiply / VCA** | Scale amplitude (preparation for future modulation) |
+
+See [NODE_GUIDE.md](NODE_GUIDE.md) for detailed parameter descriptions and usage examples.
 
 ## Requirements
 

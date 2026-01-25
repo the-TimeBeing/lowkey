@@ -1,0 +1,297 @@
+# Node Reference Guide
+
+This document describes each audio processing node in Lowkey, including its function, parameters, and sonic characteristics.
+
+---
+
+## Audio Input/Output Nodes
+
+### Input Node
+**Type:** `input`  
+**Inputs:** None  
+**Outputs:** 1 (Audio)  
+**Singleton:** Yes (only one allowed)
+
+**Description:**  
+The entry point for audio into the processing graph. Captures audio from your selected microphone or generates test signals for prototyping.
+
+**Parameters:**
+- **Mode** (Choice: `microphone`, `sine`, `noise`)
+  - `microphone`: Live input from your selected audio device
+  - `sine`: Generates a test sine wave (useful for testing effects)
+  - `noise`: White noise generator
+- **Frequency** (Hz): Frequency of the sine wave (20–20000 Hz). Default: 440 Hz
+- **Amplitude** (0–1): Volume of the test signal. Default: 0.1
+
+**Audio Effect:**  
+When in microphone mode, passes your audio unchanged. Test signal modes generate mathematically perfect waveforms for effect testing.
+
+---
+
+### Output Node
+**Type:** `output`  
+**Inputs:** 1 (Audio)  
+**Outputs:** None  
+**Singleton:** Yes (only one allowed)
+
+**Description:**  
+The exit point for audio from the processing graph. Routes the processed audio to your speakers/headphones.
+
+**Parameters:**
+- **Master Volume** (dB): Overall output level. Default: 0 dB (–60 to +24 dB)
+- **Clip Prevention** (Boolean): When enabled, soft-clips the signal to prevent digital clipping. Default: On
+
+**Audio Effect:**  
+Scales the audio amplitude and optionally prevents clipping via soft saturation (tanh). No sonic coloration when clipping is disabled.
+
+---
+
+## Dynamics & Compression
+
+### Compressor
+**Type:** `compressor`  
+**Inputs:** 1 (Audio)  
+**Outputs:** 1 (Audio)  
+**Singleton:** No
+
+**Description:**  
+Reduces the dynamic range of audio by attenuating loud peaks. Essential for intelligibility in voice processing and loudness control.
+
+**Parameters:**
+- **Threshold** (dB): Level above which compression begins. Default: –24 dB (–100 to 0 dB)
+- **Ratio** (1:1 to 50:1): Compression amount. 4:1 means for every 4 dB over threshold, only 1 dB passes through. Default: 4:1
+- **Attack** (ms): How quickly the compressor responds to peaks. Faster = less transient "pop." Default: 10 ms (0.1–1000 ms)
+- **Release** (ms): How quickly the compressor lets go after a peak subsides. Default: 100 ms (1–3000 ms)
+- **Makeup Gain** (dB): Boost applied after compression to restore overall loudness. Default: 0 dB (–24 to +24 dB)
+- **Enabled** (Boolean): Toggle compression on/off. Default: On
+
+**Audio Effect:**  
+Peaks are reduced; sustained quiet parts remain untouched. Fast attack smooths out vocal plosives; fast release adds "pumping" for electronic/robotic effect. Makeup gain compensates for loss of perceived volume.
+
+**Typical Settings:**
+- **Smooth vocals:** Ratio 3–4:1, attack 20–50 ms, release 200–400 ms
+- **Control peaks:** Ratio 6–8:1, attack 5 ms, release 100 ms
+- **Pumping/Electronic:** Ratio 8–16:1, attack 2 ms, release 50 ms
+
+---
+
+## Filtering & EQ
+
+### Low-Pass Filter
+**Type:** `lowpass`  
+**Inputs:** 1 (Audio)  
+**Outputs:** 1 (Audio)  
+**Singleton:** No
+
+**Description:**  
+Removes high frequencies above a cutoff point. Creates warm, duller tones or removes harshness.
+
+**Parameters:**
+- **Cutoff** (Hz): Frequency where roll-off begins. Default: 2000 Hz (20–20000 Hz)
+- **Resonance** (Q): Peak boost at the cutoff frequency. Higher values create a sharper "peak." Default: 0.707 (0.1–10)
+
+**Audio Effect:**  
+Frequencies below cutoff are passed; frequencies above are progressively attenuated. A resonance peak at the cutoff can add "warmth" or a vocal "formant" character. Very high resonance approaches self-oscillation.
+
+**Typical Settings:**
+- **Warm/dark vocal:** Cutoff 3000–5000 Hz, Q 0.707
+- **Dull/telephone effect:** Cutoff 1000 Hz, Q 0.707
+- **Formant peak:** Cutoff 2500 Hz, Q 3–5
+
+---
+
+### Parametric EQ
+**Type:** `parametric_eq`  
+**Inputs:** 1 (Audio)  
+**Outputs:** 1 (Audio)  
+**Singleton:** No
+
+**Description:**  
+Applies up to 4 independent peaking filters to shape the tone. Each band can boost or cut a specific frequency range.
+
+**Parameters:**
+- **Num Bands** (2–4): Number of active EQ bands. Default: 2
+- **For each band (0–3):**
+  - **Band X Enabled** (Boolean): Toggle band on/off
+  - **Band X Frequency** (Hz): Center frequency. Default: 1000 Hz × (band+1)
+  - **Band X Q**: Width of the frequency peak. Higher = narrower. Default: 1.0 (0.1–10)
+  - **Band X Gain** (dB): Boost (+) or cut (–). Default: 0 dB (–24 to +24 dB)
+
+**Audio Effect:**  
+Each band boosts or cuts energy around a frequency. Low Q affects a wide range; high Q is surgical. Positive gain brightens/thickens; negative gain removes harshness.
+
+**Typical Settings:**
+- **Add presence/brightness:** Band at 3–5 kHz, +3–6 dB
+- **Remove muddiness:** Band at 200–300 Hz, –3–6 dB
+- **Enhance warmth:** Band at 100–200 Hz, +2–4 dB
+
+---
+
+## Time-Based Effects
+
+### Delay
+**Type:** `delay`  
+**Inputs:** 1 (Audio)  
+**Outputs:** 1 (Audio)  
+**Singleton:** No
+
+**Description:**  
+Repeats the input after a specified time, with optional feedback for multiple repeats. Creates echo, doubling, or metallic effects.
+
+**Parameters:**
+- **Time (ms)**: Delay duration in milliseconds. Default: 250 ms (1–2000 ms)
+- **Feedback** (0–0.99): Amount of delayed signal fed back into the input. Higher = more repeats. Default: 0.5
+- **Mix** (0–1): Blend of dry (original) and wet (delayed) signal. 0 = all dry, 1 = all wet. Default: 0.5
+
+**Audio Effect:**  
+Short delays (< 50 ms) create doubling/chorus without distinct echoes. Longer delays create rhythmic echoes. High feedback creates runaway repeats; low feedback produces a single or few decays.
+
+**Typical Settings:**
+- **Doubling/widening:** Time 10–30 ms, feedback 0, mix 0.3–0.5
+- **Slap echo:** Time 150–300 ms, feedback 0.2–0.4, mix 0.3–0.5
+- **Infinite repeats:** Time 500 ms, feedback 0.7+, mix 0.5 (use with caution!)
+
+---
+
+## Saturation & Distortion
+
+### Saturation
+**Type:** `saturation`  
+**Inputs:** 1 (Audio)  
+**Outputs:** 1 (Audio)  
+**Singleton:** No
+
+**Description:**  
+Adds smooth, harmonic warmth via soft clipping. Unlike harsh distortion, saturation emphasizes musical harmonics and cohesion.
+
+**Parameters:**
+- **Drive**: Amount of pre-saturation boost. Default: 1.0 (1–30)
+- **Tone** (0–1): High-frequency character. 0 = duller, 1 = brighter. Default: 0.5
+- **Output Level** (dB): Make-up gain after saturation. Default: 0 dB (–24 to +12 dB)
+
+**Audio Effect:**  
+Drive boosts the signal; it's then "soft-clipped" via tanh, adding harmonic coloration. Tone controls a gentle high-pass roll-off. Output level compensates for gain reduction.
+
+**Typical Settings:**
+- **Warmth:** Drive 1–3, tone 0.5–0.7, output 0 dB
+- **Aggressive saturation:** Drive 5–10, tone 0.3, output –3 dB
+- **Subtle polish:** Drive 1.5, tone 0.8, output 0 dB
+
+---
+
+### Distortion
+**Type:** `distortion`  
+**Inputs:** 1 (Audio)  
+**Outputs:** 1 (Audio)  
+**Singleton:** No
+
+**Description:**  
+Adds harsh nonlinear distortion via multiple modes: soft clipping (tanh), hard clipping (digital), or foldback (vintage synth-style).
+
+**Parameters:**
+- **Drive**: Input boost before distortion. Default: 1.0 (1–50)
+- **Mix** (0–1): Dry/wet blend. 0 = all dry, 1 = all distorted. Default: 1.0
+- **Type** (Choice: `soft_clip`, `hard_clip`, `foldback`)
+  - `soft_clip`: Smooth saturation (musical)
+  - `hard_clip`: Brick-wall clipping (digital/harsh)
+  - `foldback`: Signal wraps back on itself (vintage synth character)
+- **Output Gain** (dB): Make-up gain. Default: 0 dB (–24 to +12 dB)
+
+**Audio Effect:**  
+Transforms the waveform nonlinearly, adding harmonics. Soft clip is musical; hard clip is destructive; foldback is retro.
+
+**Typical Settings:**
+- **Edge/attitude:** Type soft_clip, drive 2–4, mix 0.3–0.7, output –3 dB
+- **Heavy distortion:** Type hard_clip, drive 10, mix 1.0, output –6 dB
+- **Vintage/lo-fi:** Type foldback, drive 5, mix 0.5
+
+---
+
+## Audio Mixing & Modulation
+
+### Mix / Add
+**Type:** `add`  
+**Inputs:** 2+ (Audio)  
+**Outputs:** 1 (Audio)  
+**Singleton:** No
+
+**Description:**  
+Combines multiple audio signals into one. In a graph with multi-input support, routes audio from multiple sources to a single output.
+
+**Parameters:**
+- **Normalize** (Boolean): Prevent clipping by scaling the sum if it exceeds ±1. Default: On
+
+**Audio Effect:**  
+Sums inputs arithmetically. If normalized, the output is scaled to fit within the valid range (–1 to +1).
+
+**Use Cases:**
+- Mixing dry and wet parallel paths
+- Combining multiple input sources
+- Creating parallel compression chains
+
+---
+
+### Multiply / VCA (Voltage-Controlled Amplifier)
+**Type:** `multiply`  
+**Inputs:** 1 (Audio)  
+**Outputs:** 1 (Audio)  
+**Singleton:** No
+
+**Description:**  
+Scales the amplitude of audio by a static gain or (in future versions with modulation) a control signal. Useful for dynamic level control.
+
+**Parameters:**
+- **Amount** (0–10): Multiplication factor. 1.0 = unity, 0.5 = half volume, 2.0 = double. Default: 1.0
+
+**Audio Effect:**  
+Multiplies every sample by the amount. Output is soft-clipped to prevent excessive peaks. Commonly used as a building block for amplitude modulation.
+
+**Use Cases:**
+- Volume control
+- Preparation for later LFO/envelope modulation
+- Parallel path level adjustment
+
+---
+
+## Advanced Distortion & Degradation (Phase 3)
+
+*(Not yet implemented. Planned features:)*
+
+- **Bitcrush**: Reduces bit depth for lo-fi digital degradation
+- **Sample Rate Reduction**: Lowers sample rate for digital "crunch"
+- **Spectral Tilt**: Tilts the frequency balance up or down
+- **Limiter**: Hard ceiling with fast release (distinct from Compressor)
+
+---
+
+## Control-Rate Nodes (Phase 2)
+
+*(Not yet implemented. Planned features for dynamic modulation:)*
+
+- **Envelope Follower**: Extract amplitude envelope from audio → control signal
+- **LFO (Low-Frequency Oscillator)**: Generate periodic control signals (sine, square, etc.)
+- **Smoother**: Low-pass filter for control signals to reduce jitter
+- **Constant**: Static control value
+- **Mapper**: Map control signal ranges to parameter ranges
+- **Control Math**: Add/multiply control signals
+
+These will enable modulation of audio-node parameters for time-varying, expressive effects.
+
+---
+
+## Tips for Voice Processing
+
+1. **Compression first:** Add a compressor early in the chain to even out dynamics.
+2. **EQ subtractively:** Start by cutting problem frequencies rather than boosting.
+3. **Saturation for glue:** Add subtle saturation (~1.5 drive) to unify disparate effects.
+4. **Delay for space:** A 40–80 ms delay at low mix (0.2–0.3) adds width without obvious echo.
+5. **Avoid clipping:** Keep the output node's clip prevention enabled; use makeup gain to compensate.
+6. **Less is more:** Each effect should serve a purpose. Over-processing sounds unnatural.
+
+---
+
+## Saving & Loading Presets
+
+*(Coming in Phase 4: UX enhancements)*
+
+Currently, entire graphs are saved/loaded via File → Save/Open. Per-node preset libraries are planned.
