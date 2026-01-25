@@ -6,6 +6,12 @@ from .gain_node import GainNode
 from .distortion_node import DistortionNode
 from .lowpass_node import LowPassNode
 from .pitch_shift_node import PitchShiftNode
+from .compressor_node import CompressorNode
+from .parametric_eq_node import ParametricEQNode
+from .add_node import AddNode
+from .multiply_node import MultiplyNode
+from .delay_node import DelayNode
+from .saturation_node import SaturationNode
 
 __all__ = [
     'AudioNode',
@@ -17,4 +23,10 @@ __all__ = [
     'DistortionNode',
     'LowPassNode',
     'PitchShiftNode',
+    'CompressorNode',
+    'ParametricEQNode',
+    'AddNode',
+    'MultiplyNode',
+    'DelayNode',
+    'SaturationNode',
 ]

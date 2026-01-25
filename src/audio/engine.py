@@ -1,10 +1,11 @@
 """Real-time audio processing engine"""
 import threading
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple, TYPE_CHECKING
 import numpy as np
 import sounddevice as sd
 
-from src.graph.graph import AudioGraph
+if TYPE_CHECKING:
+    from src.graph.graph import AudioGraph
 
 
 class AudioEngine:
@@ -15,7 +16,7 @@ class AudioEngine:
     the processing graph.
     """
     
-    def __init__(self, graph: AudioGraph, 
+    def __init__(self, graph, 
                  sample_rate: int = 44100,
                  buffer_size: int = 512):
         """
