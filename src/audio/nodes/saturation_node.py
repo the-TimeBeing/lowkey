@@ -24,6 +24,11 @@ class SaturationNode(AudioNode):
     num_outputs = 1
     singleton = False
     
+    def __init__(self):
+        super().__init__()
+        # Maintain filter state for tone control across buffers
+        self._tone_filter_state = 0.0
+    
     @classmethod
     def get_parameter_definitions(cls) -> List[NodeParameter]:
         return [
@@ -72,13 +77,14 @@ class SaturationNode(AudioNode):
         # Tone control via simple high-frequency roll-off
         # Higher tone = less roll-off = more presence
         if tone < 1.0:
-            # Simple one-pole lowpass: cutoff frequency increases with tone
-            # At tone=0: more filtering; at tone=1: no filtering
+            # Simple one-pole lowpass with state continuity
             alpha = tone * 0.5 + 0.1  # Range 0.1 to 0.6
             filtered = np.empty_like(saturated)
-            filtered[0] = saturated[0]
-            for i in range(1, len(saturated)):
-                filtered[i] = alpha * saturated[i] + (1.0 - alpha) * filtered[i - 1]
+            current_state = self._tone_filter_state
+            for i in range(len(saturated)):
+                current_state = alpha * saturated[i] + (1.0 - alpha) * current_state
+                filtered[i] = current_state
+            self._tone_filter_state = current_state  # Save state for next buffer
             output = filtered
         else:
             output = saturated

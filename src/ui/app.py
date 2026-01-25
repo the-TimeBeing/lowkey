@@ -63,6 +63,10 @@ class LowkeyApp:
         self._link_ui_map: Dict[Tuple[str, str], int] = {}  # (src, dst) -> dpg link id
         self._attribute_map: Dict[int, Tuple[str, bool]] = {}  # dpg attr id -> (node_id, is_output)
         
+        # Device selector widget IDs
+        self._input_device_combo_id = None
+        self._output_device_combo_id = None
+        
         # Window IDs
         self._main_window = None
         self._node_editor = None
@@ -334,11 +338,12 @@ class LowkeyApp:
                     dpg.add_theme_color(dpg.mvNodeCol_TitleBarSelected, tuple(min(c + 40, 255) for c in color) + (255,), category=dpg.mvThemeCat_Nodes)
             dpg.bind_item_theme(dpg_node, node_theme)
             
-            # Input attribute (if node has inputs)
+            # Input attributes (if node has inputs)
             if node.num_inputs > 0:
-                with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Input) as attr:
-                    dpg.add_text("Audio In")
-                    self._attribute_map[attr] = (node.id, False)
+                for i in range(node.num_inputs):
+                    with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Input) as attr:
+                        dpg.add_text(f"Audio In {i}" if node.num_inputs > 1 else "Audio In")
+                        self._attribute_map[attr] = (node.id, False)
             
             # Output attribute (if node has outputs)
             if node.num_outputs > 0:
@@ -535,7 +540,7 @@ class LowkeyApp:
         if not device_names:
             device_names = ["(No devices found)"]
         
-        dpg.add_combo(
+        self._input_device_combo_id = dpg.add_combo(
             items=device_names,
             default_value=current_name,
             callback=self._on_inspector_input_device_changed,
@@ -595,12 +600,18 @@ class LowkeyApp:
         selected_name = app_data
         
         for device in devices:
-            name = f"{device['name']} ({device.get('hostapi_name', '')})"
-            if name == selected_name:
+            # Match against the clean device name (same format as display)
+            device_name = device['name'].strip()
+            if device_name.startswith(('MME: ', 'DirectSound: ', 'WASAPI: ', 'WDM-KS: ')):
+                device_name = device_name.split(': ', 1)[1] if ': ' in device_name else device_name
+            
+            if device_name == selected_name:
                 self.engine.set_input_device(device['index'])
-                # Refresh inspector to update output device list if output node is selected
-                # But we're on input node, so just update menus
-                self._populate_output_menu()
+                # Update the output device selector to show compatible devices
+                self._refresh_output_device_selector()
+                # Update input combo to ensure selection persists
+                if self._input_device_combo_id:
+                    dpg.set_value(self._input_device_combo_id, selected_name)
                 break
     
     def _on_inspector_output_device_changed(self, sender, app_data, user_data):
@@ -609,10 +620,47 @@ class LowkeyApp:
         selected_name = app_data
         
         for device in devices:
-            name = f"{device['name']} ({device.get('hostapi_name', '')})"
-            if name == selected_name:
+            # Match against the clean device name (same format as display)
+            device_name = device['name'].strip()
+            if device_name.startswith(('MME: ', 'DirectSound: ', 'WASAPI: ', 'WDM-KS: ')):
+                device_name = device_name.split(': ', 1)[1] if ': ' in device_name else device_name
+            
+            if device_name == selected_name:
                 self.engine.set_output_device(device['index'])
+                # Update combo to ensure selection persists
+                if self._output_device_combo_id:
+                    dpg.set_value(self._output_device_combo_id, selected_name)
                 break
+    
+    def _refresh_output_device_selector(self):
+        """Refresh output device selector after input device change"""
+        if not self._output_device_combo_id:
+            return
+        
+        # Get compatible outputs based on current input
+        current_input = self.engine.get_current_input_device()
+        devices = self.engine.get_output_devices(for_input_device=current_input)
+        
+        # Build new device list
+        device_names = []
+        if not devices and current_input is None:
+            device_names = ["(Select input device first)"]
+        elif not devices:
+            device_names = ["(No compatible devices)"]
+        else:
+            seen_names = set()
+            for device in devices:
+                device_name = device['name'].strip()
+                if device_name.startswith(('MME: ', 'DirectSound: ', 'WASAPI: ', 'WDM-KS: ')):
+                    device_name = device_name.split(': ', 1)[1] if ': ' in device_name else device_name
+                
+                if device_name not in seen_names or len(devices) <= 3:
+                    device_names.append(device_name)
+                    seen_names.add(device_name)
+        
+        # Update combo items and reset selection
+        dpg.configure_item(self._output_device_combo_id, items=device_names)
+        dpg.set_value(self._output_device_combo_id, device_names[0] if device_names else "(Select device)")
     
     def _create_parameter_control(self, node: AudioNode, param: NodeParameter):
         """Create a UI control for a node parameter"""
