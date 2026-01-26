@@ -177,3 +177,69 @@ Explicitly not part of core DSP graph, but interoperable.
 * Prefer simple, well-understood DSP blocks over ambitious "smart" nodes.
 * Aim for flexibility: the system should support a wide variety of voice-changing effects
 * If a feature can be built from existing nodes, it probably shouldn’t be its own node yet.
+
+---
+
+## Phase 9: Polish, Redundancy Reduction, and Advanced QoL
+
+This phase collects ideas discovered during hands-on use, beta testing, and conceptual cleanup. Items here may be backported into earlier phases as needed.
+
+### Graph Semantics & Typing
+
+* **Soft typing for sockets** (audio vs control)
+
+  * Audio → control coercion allowed (with explicit indication)
+  * Control → audio disallowed by default
+  * Visual gradient on wires when coercion occurs (Blender-style)
+
+### Visual Feedback
+
+* **Per-node signal preview (scope)**
+
+  * Small waveform / RMS-style display showing what the signal would look like if this node were the output
+  * Non-realtime or decimated rendering acceptable
+
+* **Mapping Node Curve Editor (Color-Ramp–like UI)**
+
+  * Visual input→output curve
+  * Editable points, interpolation modes
+  * Replaces purely numeric range-mapping where appropriate
+
+### Node Simplification & Redundancy Cleanup
+
+* Remove explicit **Gain** node (use Multiply)
+* Fold **Echo / Reverb** into Delay variants where possible
+* Clarify overlap between:
+
+  * Envelope Follower vs amplitude + smoothing
+  * Filter vs EQ (prefer EQ as the general primitive)
+
+### Inputs & Test Signals
+
+* **Multiple audio inputs**
+
+  * File-based playback (for testing, layering, or effects)
+
+* **Noise / Interference generator**
+
+  * White, pink, crackle, or simple static
+
+### Stability & Artifact Mitigation
+
+* Explicit handling for:
+
+  * Zipper noise
+  * Clicks/pops on parameter changes or connection edits
+
+### UX Improvements
+
+* Wire colors and socket shapes clearly indicating signal type
+* Clear warnings or indicators when coercion or lossy operations occur
+
+---
+
+## Phase 10: Nice-to-Have / Experimental
+
+* Advanced modulation routing (macros / meta-controls)
+* More detailed spectral visualizations
+* Optional control-rate upsampling (explicit, opt-in, "you know what you’re doing" feature)

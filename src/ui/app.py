@@ -14,11 +14,15 @@ from src.audio.nodes import (
     CompressorNode, ParametricEQNode, AddNode,
     MultiplyNode, DelayNode, SaturationNode
 )
+from src.audio.control import (
+    ControlNode, ConstantNode, LFONode, SmootherNode,
+    MapperNode, EnvelopeFollowerNode, ControlMathNode
+)
 from src.graph.graph import AudioGraph, Connection
 
 
 # Node type registry
-NODE_REGISTRY: Dict[str, Type[AudioNode]] = {
+NODE_REGISTRY: Dict[str, Type] = {
     "input": InputNode,
     "output": OutputNode,
     "gain": GainNode,
@@ -31,6 +35,13 @@ NODE_REGISTRY: Dict[str, Type[AudioNode]] = {
     "multiply": MultiplyNode,
     "delay": DelayNode,
     "saturation": SaturationNode,
+    # Control nodes (Phase 2)
+    "constant": ConstantNode,
+    "lfo": LFONode,
+    "smoother": SmootherNode,
+    "mapper": MapperNode,
+    "envelope_follower": EnvelopeFollowerNode,
+    "control_math": ControlMathNode,
 }
 
 # Colors for different node types
@@ -47,6 +58,13 @@ NODE_COLORS = {
     "multiply": (180, 200, 150),    # Light green
     "delay": (200, 200, 150),       # Light yellow
     "saturation": (200, 150, 150),  # Light red
+    # Control nodes - cyan/teal theme
+    "constant": (100, 200, 200),    # Cyan
+    "lfo": (150, 220, 200),         # Light cyan
+    "smoother": (120, 200, 220),    # Light blue-cyan
+    "mapper": (100, 180, 200),      # Blue-cyan
+    "envelope_follower": (140, 210, 210), # Cyan-blue
+    "control_math": (110, 190, 210), # Slate cyan
 }
 
 

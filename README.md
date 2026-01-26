@@ -29,7 +29,18 @@ A local, real-time, node-based audio processing application for live voice manip
 | **Mix / Add** | Combine multiple audio signals |
 | **Multiply / VCA** | Scale amplitude (preparation for future modulation) |
 
-See [NODE_GUIDE.md](NODE_GUIDE.md) for detailed parameter descriptions and usage examples.
+### Control Nodes (Phase 2 - Parameter Modulation)
+
+| Node | Description |
+|------|-------------|
+| **Constant** | Static control value for reference and testing |
+| **LFO** | Low-frequency oscillator (sine/triangle/square/sawtooth) for parameter sweeps |
+| **Envelope Follower** | Tracks audio amplitude and outputs control signal for dynamics-based modulation |
+| **Smoother** | Exponential ramping to smooth abrupt control value changes |
+| **Mapper** | Remaps control signal ranges (e.g., 0–1 → 100–200 Hz) |
+| **Control Math** | Basic arithmetic (add, multiply, subtract, divide) on control signals |
+
+*Control nodes output control-rate values (one per buffer) for modulating audio parameters. See [NODE_GUIDE.md](NODE_GUIDE.md) for detailed examples.*
 
 ## Requirements
 

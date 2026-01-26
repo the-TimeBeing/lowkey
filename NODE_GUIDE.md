@@ -317,16 +317,128 @@ Multiplies every sample by the amount. Output is soft-clipped to prevent excessi
 
 ## Control-Rate Nodes (Phase 2)
 
-*(Not yet implemented. Planned features for dynamic modulation:)*
+Control nodes operate at **control rate** (one value per buffer block, ~23 ms) rather than audio rate. They output scalar values (0–1 range) that can modulate audio-node parameters like cutoff frequency, filter resonance, compression ratio, delay time, etc.
 
-- **Envelope Follower**: Extract amplitude envelope from audio → control signal
-- **LFO (Low-Frequency Oscillator)**: Generate periodic control signals (sine, square, etc.)
-- **Smoother**: Low-pass filter for control signals to reduce jitter
-- **Constant**: Static control value
-- **Mapper**: Map control signal ranges to parameter ranges
-- **Control Math**: Add/multiply control signals
+### Constant
+**Type:** `constant`  
+**Inputs:** None  
+**Outputs:** 1 (Control)  
 
-These will enable modulation of audio-node parameters for time-varying, expressive effects.
+**Description:**  
+Outputs a fixed control value. Useful for testing, establishing a reference level, or as a static parameter source.
+
+**Parameters:**
+- **Value** (0–1): The constant output value. Default: 0.5
+
+**Example Use Cases:**
+- Set a compressor threshold as a constant, then modulate the ratio with an LFO
+- Provide a fixed input to the Control Math node for arithmetic operations
+- Test how an audio effect responds to a specific parameter value
+
+---
+
+### LFO (Low-Frequency Oscillator)
+**Type:** `lfo`  
+**Inputs:** None  
+**Outputs:** 1 (Control)  
+
+**Description:**  
+Generates periodic control signals to create time-varying modulation. Common in synthesizers for creating evolving, dynamic effects.
+
+**Parameters:**
+- **Frequency** (0.01–50 Hz): Oscillation rate. Default: 1.0 Hz
+- **Waveform** (Choice: `sine`, `triangle`, `square`, `sawtooth`): Wave shape
+- **Amount** (0–1): Modulation depth. Default: 1.0
+- **Offset** (0–1): DC bias. Default: 0.5
+
+**Example Use Cases:**
+- Modulate filter cutoff with a 0.5 Hz sine wave for "filter sweep"
+- Modulate delay time with a 4 Hz triangle wave for rhythmic echo
+- Gate reverb send with a square wave LFO for tempo-synced effects
+
+---
+
+### Smoother (Exponential Ramp)
+**Type:** `smoother`  
+**Inputs:** 1 (Control: target value)  
+**Outputs:** 1 (Control: smoothed value)  
+
+**Description:**  
+Applies exponential smoothing to control values, creating gradual transitions instead of jumps. Prevents parameter discontinuities that cause clicks or zipper noise.
+
+**Parameters:**
+- **Time (ms)** (1–5000): Ramp duration. Longer = smoother. Default: 100 ms
+- **Input** (0–1): Target control value to ramp toward. Default: 0.0
+
+**Example Use Cases:**
+- Smooth abrupt parameter changes from the UI (eliminates zips/clicks)
+- Ramp up effect mix from 0 to 1 over 500 ms when toggling it on
+- Create a gradual fade-in of reverb over 2 seconds
+- Smooth envelope follower output to reduce jitter
+
+---
+
+### Mapper (Range Remapping)
+**Type:** `mapper`  
+**Inputs:** 1 (Control: source value)  
+**Outputs:** 1 (Control: mapped value)  
+
+**Description:**  
+Remaps a control signal from one range to another. Essential for adapting normalized (0–1) control signals to parameter-specific ranges.
+
+**Parameters:**
+- **Input** (±1000): The source control value to remap. Default: 0.0
+- **Input Min** (±1000): Lower bound of input range. Default: 0.0
+- **Input Max** (±1000): Upper bound of input range. Default: 1.0
+- **Output Min** (±1000): Lower bound of output range. Default: 0.0
+- **Output Max** (±1000): Upper bound of output range. Default: 1.0
+
+**Example Use Cases:**
+- LFO (0–1) → 100–8000 Hz filter cutoff
+- Envelope follower (0–1) → 2:1–16:1 compression ratio
+- Smoother (0–1) → 10–500 ms delay time
+- Control math result → –12 to +12 semitones pitch
+
+---
+
+### Envelope Follower
+**Type:** `envelope_follower`  
+**Inputs:** 1 (Audio: signal to track)  
+**Outputs:** 1 (Control: amplitude envelope)  
+
+**Description:**  
+Extracts the amplitude envelope from an audio signal and outputs it as a control signal. Enables dynamics-responsive effects like sidechain filtering, envelope-driven reverb, or amplitude-to-pitch modulation.
+
+**Parameters:**
+- **Attack (ms)** (0.1–1000): How quickly the envelope responds to peaks. Default: 10 ms
+- **Release (ms)** (0.1–5000): How quickly the envelope decays during silence. Default: 100 ms
+
+**Example Use Cases:**
+- Ducking reverb: Envelope follower (vocals) → Reverb mix (reduced when vocals loud)
+- Sidechain filter: Envelope follower (kick) → Low-pass cutoff (opens on kick, closes between)
+- Amplitude-driven effects: Envelope follower → Pitch Shift (louder = higher pitch)
+
+---
+
+### Control Math
+**Type:** `control_math`  
+**Inputs:** 2 (Control: inputs A and B)  
+**Outputs:** 1 (Control: result)  
+
+**Description:**  
+Performs basic arithmetic operations on two control signals. Enables complex modulation by combining multiple sources.
+
+**Parameters:**
+- **Input A** (±10): First operand. Default: 0.0
+- **Input B** (±10): Second operand. Default: 0.0
+- **Operation** (Choice: `add`, `multiply`, `subtract`, `divide`): Math operation
+- **Output Min** (±10): Clamp lower bound. Default: 0.0
+- **Output Max** (±10): Clamp upper bound. Default: 1.0
+
+**Example Use Cases:**
+- Amplitude modulation: LFO × (Envelope + offset)
+- Stacking LFOs: LFO1 + LFO2 for complex beating
+- Conditional modulation: (LFO > threshold) × effect send
 
 ---
 
@@ -338,6 +450,8 @@ These will enable modulation of audio-node parameters for time-varying, expressi
 4. **Delay for space:** A 40–80 ms delay at low mix (0.2–0.3) adds width without obvious echo.
 5. **Avoid clipping:** Keep the output node's clip prevention enabled; use makeup gain to compensate.
 6. **Less is more:** Each effect should serve a purpose. Over-processing sounds unnatural.
+7. **Modulate subtly:** Use small LFO amounts (0.1–0.3) and slow rates (0.1–0.5 Hz) for natural modulation.
+8. **Smooth transitions:** Use the Smoother node before important parameter changes to avoid clicks.
 
 ---
 
