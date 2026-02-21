@@ -231,8 +231,8 @@ class LowkeyApp:
                 dpg.add_separator()
                 # Quick macro slots
                 for i in range(1, 6):
-                    dpg.add_menu_item(f"Save Macro {i}", callback=self._on_save_macro_slot, user_data=i)
-                    dpg.add_menu_item(f"Load Macro {i}", callback=self._on_load_macro_slot, user_data=i)
+                    dpg.add_menu_item(label=f"Save Macro {i}", callback=self._on_save_macro_slot, user_data=i)
+                    dpg.add_menu_item(label=f"Load Macro {i}", callback=self._on_load_macro_slot, user_data=i)
                     if i < 5:
                         dpg.add_separator()
             
@@ -405,26 +405,40 @@ class LowkeyApp:
                     self._attribute_map[attr] = (node.id, True, None)
             
             # Parameter input attributes (for AudioNodes that can be modulated)
-            if hasattr(node, 'get_parameter_definitions') and not hasattr(node, '__class__') or 'Control' not in str(node.__class__.__bases__):
-                param_defs = node.get_parameter_definitions()
-                for param_def in param_defs:
-                    # Only add modulation inputs for numeric parameters
-                    if param_def.param_type in [ParameterType.FLOAT, ParameterType.INT]:
-                        with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Input) as attr:
-                            dpg.add_text(f"{param_def.name}")
-                            # Use negative input index to indicate parameter modulation
-                            self._attribute_map[attr] = (node.id, False, param_def.name)
+            param_defs = []
+            try:
+                getter = getattr(node, 'get_parameter_definitions', None)
+                if callable(getter):
+                    param_defs = getter()
+            except Exception:
+                param_defs = []
+
+            for param_def in param_defs:
+                # Only add modulation inputs for numeric parameters
+                if param_def.param_type in [ParameterType.FLOAT, ParameterType.INT]:
+                    with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Input) as attr:
+                        dpg.add_text(f"{param_def.name}")
+                        # Use negative input index to indicate parameter modulation
+                        self._attribute_map[attr] = (node.id, False, param_def.name)
             
             # Waveform visualization for audio nodes
-            if hasattr(node, '__class__') and 'Control' not in str(node.__class__.__bases__):
+            is_control = False
+            try:
+                if 'Control' in str(node.__class__.__bases__):
+                    is_control = True
+            except Exception:
+                is_control = False
+
+            if not is_control:
                 with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Static):
                     # Create a small plot for waveform visualization
                     with dpg.plot(width=120, height=40, no_title=True, no_menus=True, no_box_select=True) as plot_id:
                         dpg.add_plot_axis(dpg.mvXAxis, no_tick_marks=True, no_tick_labels=True)
                         with dpg.plot_axis(dpg.mvYAxis, no_tick_marks=True, no_tick_labels=True):
-                            # Initialize with zeros
-                            waveform_data = [0.0] * 64
-                            dpg.add_line_series(waveform_data, parent=dpg.last_item())
+                                # Initialize with zeros
+                                waveform_data = [0.0] * 64
+                                x = list(range(len(waveform_data)))
+                                dpg.add_line_series(x, waveform_data, parent=dpg.last_item())
                     
                     # Store plot ID for updates
                     if not hasattr(self, '_waveform_plots'):
@@ -441,8 +455,11 @@ class LowkeyApp:
     def _on_node_clicked(self, sender, app_data, user_data):
         """Handle node selection"""
         self._selected_node_id = user_data
-        # Also select the node in DearPyGui for deletion support
-        dpg.set_item_selected(sender, True)
+        # Try to focus the clicked node (visual feedback)
+        try:
+            dpg.focus_item(sender)
+        except Exception:
+            pass
         self._update_inspector()
     
     def _on_link_created(self, sender, app_data):
@@ -485,13 +502,24 @@ class LowkeyApp:
     def _on_link_deleted(self, sender, app_data):
         """Handle deleting a connection"""
         link_id = app_data
-        
         # Find which connection this link represents
-        for (src_id, dst_id), stored_link_id in list(self._link_ui_map.items()):
+        for link_key, stored_link_id in list(self._link_ui_map.items()):
             if stored_link_id == link_id:
-                # Remove from graph
-                self.graph.disconnect(src_id, dst_id)
-                del self._link_ui_map[(src_id, dst_id)]
+                # Unpack stored key (src_id, dst_id, param)
+                try:
+                    src_id, dst_id, param = link_key
+                except Exception:
+                    # Fallback for older key shapes
+                    src_id, dst_id = link_key[0], link_key[1]
+                    param = None
+
+                # Remove from graph (include parameter if present)
+                if param is not None:
+                    self.graph.disconnect(src_id, dst_id, target_parameter=param)
+                else:
+                    self.graph.disconnect(src_id, dst_id)
+
+                del self._link_ui_map[link_key]
                 break
     
     def _on_delete_key_pressed(self, sender, app_data):
@@ -507,8 +535,13 @@ class LowkeyApp:
                     dpg.delete_item(link_id)
                     break
         
-        # Delete selected nodes
-        selected_nodes = dpg.get_selected_nodes(self._node_editor)
+        # Delete selected nodes (include our internally-selected node)
+        selected_nodes = list(dpg.get_selected_nodes(self._node_editor))
+        if self._selected_node_id is not None:
+            ui_id = self._node_ui_map.get(self._selected_node_id)
+            if ui_id and ui_id not in selected_nodes:
+                selected_nodes.append(ui_id)
+
         for dpg_node_id in selected_nodes:
             # Find audio node ID
             audio_node_id = None
@@ -534,7 +567,13 @@ class LowkeyApp:
                     del self._link_ui_map[link_key]
             
             # Remove from attribute map
-            for attr_id, (node_id, _) in list(self._attribute_map.items()):
+            for attr_id, attr_val in list(self._attribute_map.items()):
+                # attr_val expected to be a tuple like (node_id, is_output, param)
+                try:
+                    node_id = attr_val[0]
+                except Exception:
+                    node_id = None
+
                 if node_id == audio_node_id:
                     del self._attribute_map[attr_id]
             
@@ -896,7 +935,16 @@ class LowkeyApp:
                     axis_children = dpg.get_item_children(plot_children[0], slot=1)  # Y axis
                     if axis_children:
                         line_series = axis_children[0]  # First child should be the line series
-                        dpg.set_value(line_series, viz_data.tolist())
+                        x = list(range(len(viz_data)))
+                        y = viz_data.tolist()
+                        try:
+                            dpg.set_value(line_series, (x, y))
+                        except Exception:
+                            # Fallback: try setting y only
+                            try:
+                                dpg.set_value(line_series, y)
+                            except Exception:
+                                pass
         dpg.set_value(self._input_meter, 0)
         dpg.set_value(self._output_meter, 0)
     
