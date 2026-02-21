@@ -1,10 +1,11 @@
 """Audio processing graph - manages nodes and their connections"""
 from dataclasses import dataclass
-from typing import Dict, List, Optional, Set, Tuple, Any
+from typing import Dict, List, Optional, Set, Tuple, Any, Union
 import json
 import numpy as np
 
 from src.audio.nodes.base import AudioNode
+from src.audio.control.base import ControlNode
 
 
 @dataclass
@@ -13,14 +14,16 @@ class Connection:
     source_node_id: str
     source_output: int  # Output port index (typically 0)
     target_node_id: str
-    target_input: int   # Input port index
+    target_input: int   # Input port index, or -1 for parameter modulation
+    target_parameter: Optional[str] = None  # Parameter name for modulation connections
     
     def to_dict(self) -> Dict[str, Any]:
         return {
             "source_node_id": self.source_node_id,
             "source_output": self.source_output,
             "target_node_id": self.target_node_id,
-            "target_input": self.target_input
+            "target_input": self.target_input,
+            "target_parameter": self.target_parameter
         }
     
     @classmethod
@@ -29,7 +32,8 @@ class Connection:
             source_node_id=data["source_node_id"],
             source_output=data["source_output"],
             target_node_id=data["target_node_id"],
-            target_input=data["target_input"]
+            target_input=data["target_input"],
+            target_parameter=data.get("target_parameter")
         )
 
 
@@ -42,14 +46,35 @@ class AudioGraph:
     """
     
     def __init__(self):
-        self._nodes: Dict[str, AudioNode] = {}
+        self._nodes: Dict[str, Union[AudioNode, ControlNode]] = {}
         self._connections: List[Connection] = []
         self._processing_order: List[str] = []
         self._order_dirty: bool = True
         self._input_node_id: Optional[str] = None
         self._output_node_id: Optional[str] = None
+        
+        # Visualization data storage
+        self._visualization_buffers: Dict[str, np.ndarray] = {}
+        self._visualization_enabled = False
     
-    def add_node(self, node: AudioNode) -> str:
+    def enable_visualization(self, buffer_size: int = 64):
+        """Enable visualization data collection"""
+        self._visualization_enabled = True
+        # Initialize buffers for all audio nodes
+        for node_id, node in self._nodes.items():
+            if isinstance(node, AudioNode):
+                self._visualization_buffers[node_id] = np.zeros(buffer_size, dtype=np.float32)
+    
+    def disable_visualization(self):
+        """Disable visualization data collection"""
+        self._visualization_enabled = False
+        self._visualization_buffers.clear()
+    
+    def get_visualization_data(self, node_id: str) -> Optional[np.ndarray]:
+        """Get visualization data for a node"""
+        return self._visualization_buffers.get(node_id)
+    
+    def add_node(self, node: Union[AudioNode, ControlNode]) -> str:
         """
         Add a node to the graph.
         
@@ -68,10 +93,10 @@ class AudioGraph:
         self._nodes[node.id] = node
         self._order_dirty = True
         
-        # Track input/output nodes
-        if node.node_type == "input":
+        # Track input/output nodes (only for audio nodes)
+        if hasattr(node, 'node_type') and node.node_type == "input":
             self._input_node_id = node.id
-        elif node.node_type == "output":
+        elif hasattr(node, 'node_type') and node.node_type == "output":
             self._output_node_id = node.id
         
         return node.id
@@ -97,11 +122,11 @@ class AudioGraph:
         self._order_dirty = True
         return True
     
-    def get_node(self, node_id: str) -> Optional[AudioNode]:
+    def get_node(self, node_id: str) -> Optional[Union[AudioNode, ControlNode]]:
         """Get a node by ID"""
         return self._nodes.get(node_id)
     
-    def get_all_nodes(self) -> List[AudioNode]:
+    def get_all_nodes(self) -> List[Union[AudioNode, ControlNode]]:
         """Get all nodes in the graph"""
         return list(self._nodes.values())
     
@@ -114,7 +139,8 @@ class AudioGraph:
         return self._nodes.get(self._output_node_id) if self._output_node_id else None
     
     def connect(self, source_id: str, target_id: str, 
-                source_output: int = 0, target_input: int = 0) -> bool:
+                source_output: int = 0, target_input: int = 0,
+                target_parameter: Optional[str] = None) -> bool:
         """
         Create a connection between two nodes.
         
@@ -122,7 +148,8 @@ class AudioGraph:
             source_id: Source node ID
             target_id: Target node ID
             source_output: Output port index on source
-            target_input: Input port index on target
+            target_input: Input port index on target, or -1 for parameter modulation
+            target_parameter: Parameter name for modulation connections
             
         Returns:
             True if connection was created
@@ -136,31 +163,45 @@ class AudioGraph:
         # Validate port indices
         if source_output >= source.num_outputs or source_output < 0:
             return False
-        if target_input >= target.num_inputs or target_input < 0:
+        
+        # For parameter connections, validate the parameter exists
+        if target_parameter is not None:
+            if not hasattr(target, 'get_parameter_definitions'):
+                return False
+            param_names = [p.name for p in target.get_parameter_definitions()]
+            if target_parameter not in param_names:
+                return False
+        elif target_input >= target.num_inputs or target_input < 0:
             return False
         
-        # Check if input is already connected
+        # Check if input/parameter is already connected
         for conn in self._connections:
-            if conn.target_node_id == target_id and conn.target_input == target_input:
-                return False  # Input already has a connection
+            if conn.target_node_id == target_id:
+                if target_parameter is not None:
+                    if conn.target_parameter == target_parameter:
+                        return False  # Parameter already modulated
+                elif conn.target_input == target_input:
+                    return False  # Input already has a connection
         
-        # Check for cycles
-        if self._would_create_cycle(source_id, target_id):
+        # Check for cycles (skip for parameter connections as they don't create audio cycles)
+        if target_parameter is None and self._would_create_cycle(source_id, target_id):
             return False
         
-        connection = Connection(source_id, source_output, target_id, target_input)
+        connection = Connection(source_id, source_output, target_id, target_input, target_parameter)
         self._connections.append(connection)
         self._order_dirty = True
         return True
     
     def disconnect(self, source_id: str, target_id: str,
-                   source_output: int = 0, target_input: int = 0) -> bool:
+                   source_output: int = 0, target_input: int = 0,
+                   target_parameter: Optional[str] = None) -> bool:
         """Remove a specific connection"""
         for i, conn in enumerate(self._connections):
             if (conn.source_node_id == source_id and 
                 conn.target_node_id == target_id and
                 conn.source_output == source_output and
-                conn.target_input == target_input):
+                conn.target_input == target_input and
+                conn.target_parameter == target_parameter):
                 self._connections.pop(i)
                 self._order_dirty = True
                 return True
@@ -171,10 +212,10 @@ class AudioGraph:
         return self._connections.copy()
     
     def get_node_inputs(self, node_id: str) -> List[Tuple[str, int]]:
-        """Get list of (source_node_id, output_port) feeding into this node"""
+        """Get list of (source_node_id, output_port) feeding into this node (audio connections only)"""
         inputs = []
         for conn in self._connections:
-            if conn.target_node_id == node_id:
+            if conn.target_node_id == node_id and conn.target_parameter is None:
                 inputs.append((conn.source_node_id, conn.source_output))
         return inputs
     
@@ -260,30 +301,91 @@ class AudioGraph:
         
         # Buffer storage for each node's output
         node_outputs: Dict[str, np.ndarray] = {}
+        control_values: Dict[str, float] = {}
         
+        # First pass: process control nodes
+        num_frames = len(input_buffer)
         for node_id in order:
             node = self._nodes[node_id]
-            
-            # Gather inputs for this node
-            if node.num_inputs == 0:
-                # Input node - use the raw input
-                node_input = input_buffer
-            else:
-                # Mix inputs (sum them if multiple, use zeros if none connected)
-                inputs = self.get_node_inputs(node_id)
-                if inputs:
-                    # Sum all connected inputs
-                    mixed = np.zeros_like(input_buffer)
-                    for src_id, _ in inputs:
-                        if src_id in node_outputs:
-                            mixed = mixed + node_outputs[src_id]
-                    node_input = mixed
+            if isinstance(node, ControlNode):
+                # Process control node
+                control_value = node.process(sample_rate, num_frames)
+                control_values[node_id] = control_value
+        
+        # Apply control modulations to audio node parameters
+        for conn in self._connections:
+            if conn.target_parameter is not None:
+                # This is a parameter modulation connection
+                source_node = self._nodes.get(conn.source_node_id)
+                target_node = self._nodes.get(conn.target_node_id)
+                
+                if (isinstance(source_node, ControlNode) and 
+                    isinstance(target_node, AudioNode) and 
+                    conn.source_node_id in control_values):
+                    
+                    # Convert control value to modulation range (-1 to 1)
+                    control_val = control_values[conn.source_node_id]
+                    modulation_val = (control_val * 2.0) - 1.0  # Convert 0-1 to -1-1
+                    target_node.set_modulation(conn.target_parameter, modulation_val)
+        
+        # Second pass: process audio nodes
+        for node_id in order:
+            node = self._nodes[node_id]
+            if isinstance(node, AudioNode):
+                # Gather inputs for this node
+                if node.num_inputs == 0:
+                    # Input node - use the raw input
+                    node_input = input_buffer
                 else:
-                    node_input = np.zeros_like(input_buffer)
-            
-            # Process through the node
-            output = node.process(node_input, sample_rate)
-            node_outputs[node_id] = output
+                    # Check if this node needs separate inputs (for modulation)
+                    needs_separate_inputs = (
+                        node.node_type in ['multiply', 'add'] and 
+                        node.num_inputs > 1
+                    )
+                    
+                    inputs = self.get_node_inputs(node_id)
+                    if inputs:
+                        if needs_separate_inputs and len(inputs) == node.num_inputs:
+                            # Pass separate input buffers for nodes that need them
+                            input_buffers = []
+                            for src_id, _ in inputs:
+                                if src_id in node_outputs:
+                                    input_buffers.append(node_outputs[src_id])
+                                else:
+                                    # Pad with zeros if input not ready
+                                    input_buffers.append(np.zeros_like(input_buffer))
+                            node_input = input_buffers
+                        else:
+                            # Mix all connected inputs (legacy behavior)
+                            mixed = np.zeros_like(input_buffer)
+                            for src_id, _ in inputs:
+                                if src_id in node_outputs:
+                                    mixed = mixed + node_outputs[src_id]
+                            node_input = mixed
+                    else:
+                        # No inputs connected
+                        if needs_separate_inputs:
+                            node_input = [np.zeros_like(input_buffer)] * node.num_inputs
+                        else:
+                            node_input = np.zeros_like(input_buffer)
+                
+                # Process through the node
+                output = node.process(node_input, sample_rate)
+                node_outputs[node_id] = output
+                
+                # Collect visualization data if enabled
+                if self._visualization_enabled and node_id in self._visualization_buffers:
+                    buffer = self._visualization_buffers[node_id]
+                    # Take a subsample of the output for visualization
+                    if len(output) >= len(buffer):
+                        # Downsample to fit buffer
+                        step = len(output) // len(buffer)
+                        subsampled = output[::step][:len(buffer)]
+                        self._visualization_buffers[node_id] = subsampled
+                    else:
+                        # Pad if output is shorter than buffer
+                        self._visualization_buffers[node_id][:len(output)] = output
+                        self._visualization_buffers[node_id][len(output):] = 0.0
         
         # Return output node's result, or silence if no output node
         if self._output_node_id and self._output_node_id in node_outputs:

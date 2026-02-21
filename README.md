@@ -10,6 +10,9 @@ A local, real-time, node-based audio processing application for live voice manip
 - **Visual Node Editor** — Drag and connect audio processing nodes on an infinite canvas
 - **Real-time Processing** — Hear changes immediately as you adjust parameters
 - **Low Latency** — ~23ms round-trip latency for conversational use
+- **Per-Node Visualization** — See real-time waveforms on each audio node
+- **Graph Macros** — Save and quickly switch between different processing setups
+- **Virtual Microphone Output** — Route processed audio to virtual devices for Discord/Skype
 - **Save/Load** — Persist your processing graphs as JSON files
 
 ### Audio Nodes
@@ -17,7 +20,7 @@ A local, real-time, node-based audio processing application for live voice manip
 | Node | Description |
 |------|-------------|
 | **Input** | Audio source (microphone or test signals) |
-| **Output** | Audio destination (speakers/headphones) |
+| **Output** | Audio destination (speakers/headphones or virtual devices) |
 | **Gain** | Volume control with mute option |
 | **Compressor** | Dynamic range control with threshold, ratio, attack, release |
 | **Parametric EQ** | 2–4 bands of peaking filters for tone shaping |
@@ -27,9 +30,13 @@ A local, real-time, node-based audio processing application for live voice manip
 | **Distortion** | Harsh nonlinear distortion (soft, hard, or foldback) |
 | **Pitch Shift** | Shift pitch up or down by semitones |
 | **Mix / Add** | Combine multiple audio signals |
-| **Multiply / VCA** | Scale amplitude (preparation for future modulation) |
+| **Multiply / VCA** | Scale amplitude with modulation support |
+| **Bit Depth Reduction** | Lo-fi effects with quantization noise |
+| **Sample Rate Reduction** | Downsampling with aliasing artifacts |
+| **Spectral Tilt** | Frequency response tilting (brightness/warmth) |
+| **Limiter** | Peak limiting for consistent levels |
 
-### Control Nodes (Phase 2 - Parameter Modulation)
+### Control Nodes (Parameter Modulation)
 
 | Node | Description |
 |------|-------------|
@@ -40,7 +47,7 @@ A local, real-time, node-based audio processing application for live voice manip
 | **Mapper** | Remaps control signal ranges (e.g., 0–1 → 100–200 Hz) |
 | **Control Math** | Basic arithmetic (add, multiply, subtract, divide) on control signals |
 
-*Control nodes output control-rate values (one per buffer) for modulating audio parameters. See [NODE_GUIDE.md](NODE_GUIDE.md) for detailed examples.*
+*Control nodes output control-rate values for modulating audio parameters. Connect control outputs to parameter inputs (small circles on audio nodes).* 
 
 ## Requirements
 
@@ -100,6 +107,61 @@ A local, real-time, node-based audio processing application for live voice manip
 | Pan canvas | Middle mouse drag |
 | Zoom | Mouse wheel |
 
+## Virtual Microphone Output
+
+Lowkey can route processed audio to virtual microphone devices for use in Discord, Skype, Zoom, and other applications:
+
+### Requirements
+- **VB-Audio Virtual Cable** (free virtual audio device driver)
+  - Download from: https://vb-audio.com/Cable/
+  - Install and restart your computer
+
+### Discord/Skype Integration Setup
+
+1. **Install VB-Audio Virtual Cable**
+   - Download and install from the link above
+   - Restart your computer after installation
+
+2. **Set up routing in Lowkey**:
+   - Add an **Output** node to your graph
+   - In the Inspector, select "CABLE Input (VB-Audio Virtual Cable)" as the output device
+   - Start processing — your voice will now be processed through Lowkey
+
+3. **Configure Discord/Skype**:
+   - Open Discord/Skype voice settings
+   - Select "CABLE Output (VB-Audio Virtual Cable)" as your microphone input
+   - Test your voice — it should now have your Lowkey effects applied
+
+4. **Quick toggle effects**:
+   - Use **Macros → Bypass** to instantly toggle between processed and unprocessed audio
+   - Save different voice styles as macros for quick switching
+
+### Device Selection Tips
+- Look for devices with "CABLE" in the name after installing VB-Audio Virtual Cable
+- Choose devices from the same audio API for best compatibility
+- Test with the built-in **Test Signal** in the Input node first
+
+*Note: Virtual devices appear as both input and output devices. Use "CABLE Input" as the **output** in Lowkey and "CABLE Output" as the **input** in your communication app.*
+
+## Graph Macros
+
+Quickly switch between different processing setups using saved graphs as macros:
+
+1. **Save a graph as a macro**:
+   - Build and save your processing chain (File → Save)
+   - Go to **Macros → Assign Macro**
+   - Choose a slot (1-9) and select your saved graph file
+
+2. **Load a macro**:
+   - **Macros → Load Macro Slot** → Select slot number
+   - Or use keyboard shortcuts: **Ctrl+1** through **Ctrl+9**
+
+3. **Bypass processing**:
+   - **Macros → Bypass** — Routes audio directly from input to output
+   - Useful for comparing processed vs. unprocessed audio
+
+*Macros use your existing saved graphs, so any changes you make to the graph file will be reflected when loading the macro.*
+
 ## Saving & Loading
 
 - **File → Save** — Save your graph to a JSON file
@@ -119,6 +181,7 @@ lowkey/
 │   │   └── graph.py         # Node graph management
 │   └── ui/
 │       └── app.py           # DearPyGui interface
+├── macros/                  # Saved graph macros and bypass config
 ├── tests/                   # Unit tests
 ├── requirements.txt
 └── README.md
@@ -140,6 +203,16 @@ This can happen if your system is under heavy load. Close other applications or 
 
 ### No audio devices found
 Make sure your microphone and speakers are connected and enabled in Windows Sound settings.
+
+### Virtual microphone not working
+- Ensure you've installed a virtual audio device (VB-Audio Virtual Cable recommended)
+- Select the virtual device as the **output** in Lowkey's Output node
+- In your communication app (Discord, etc.), select the virtual device as the **input**
+- Test with Lowkey's built-in test signal first
+
+### Macro loading issues
+- Ensure your saved graph files (.json) are valid and contain the expected node structure
+- Check that the macros directory exists and contains your assigned macro files
 
 ## Tech Stack
 

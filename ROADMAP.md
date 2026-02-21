@@ -2,11 +2,10 @@
 
 This roadmap assumes:
 
-* A basic MVP already exists (real-time audio in, node graph, audio out).
 * The core identity is **real-time, node-based voice transformation**, the system should be flexible for any voice-changing effect.
 * Nodes are added when they are conceptually important, broadly useful, or reasonably implementable.
 
-The roadmap below is reordered for dependency clarity, learning curve, and payoff.
+The roadmap below is reordered for dependency clarity and payoff.
 
 ---
 
@@ -243,3 +242,4 @@ This phase collects ideas discovered during hands-on use, beta testing, and conc
 * Advanced modulation routing (macros / meta-controls)
 * More detailed spectral visualizations
 * Optional control-rate upsampling (explicit, opt-in, "you know what you’re doing" feature)
+* Optional Linux and MacOS support

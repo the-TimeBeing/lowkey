@@ -7,14 +7,18 @@ from .base import AudioNode, NodeParameter, ParameterType
 
 class CompressorNode(AudioNode):
     """
-    Simple compressor with attack/release envelope and gain smoothing.
-
+    Compressor - reduces dynamic range above a threshold.
+    
+    Supports both hard knee and soft knee compression for different
+    compression characteristics.
+    
     Parameters:
-        threshold (dB): level above which compression occurs
-        ratio: compression ratio
-        attack (ms): attack time in milliseconds
-        release (ms): release time in milliseconds
-        makeup_db (dB): output make-up gain
+    - threshold: Level above which compression starts (dB)
+    - ratio: Compression ratio (1:1 = no compression, 4:1 = typical compression)
+    - knee_db: Knee width for soft knee compression (0 = hard knee)
+    - attack: Time for gain to respond to signal exceeding threshold (ms)
+    - release: Time for gain to return to normal after signal falls below threshold (ms)
+    - makeup_gain: Output gain compensation (dB)
     """
 
     node_type = "compressor"
@@ -64,10 +68,10 @@ class CompressorNode(AudioNode):
                 unit="ms"
             ),
             NodeParameter(
-                name="makeup_db",
+                name="knee_db",
                 param_type=ParameterType.FLOAT,
                 default=0.0,
-                min_value=-24.0,
+                min_value=0.0,
                 max_value=24.0,
                 unit="dB"
             ),
@@ -99,6 +103,7 @@ class CompressorNode(AudioNode):
         attack_ms = float(self.get_parameter("attack"))
         release_ms = float(self.get_parameter("release"))
         makeup_db = float(self.get_parameter("makeup_db"))
+        knee_db = float(self.get_parameter("knee_db"))
 
         eps = 1e-8
         out = np.empty_like(input_buffer, dtype=np.float32)
@@ -122,12 +127,29 @@ class CompressorNode(AudioNode):
                 coeff = release_coeff
                 self._envelope = (1.0 - coeff) * level_db + coeff * self._envelope
 
-            # compute required gain reduction in dB
-            if self._envelope <= threshold_db:
-                gain_reduction_db = 0.0
+            # compute required gain reduction in dB with soft knee
+            if knee_db == 0.0:
+                # Hard knee compression
+                if self._envelope <= threshold_db:
+                    gain_reduction_db = 0.0
+                else:
+                    gain_reduction_db = threshold_db + (self._envelope - threshold_db) / ratio - self._envelope
             else:
-                # soft knee not implemented; hard knee compression
-                gain_reduction_db = threshold_db + (self._envelope - threshold_db) / ratio - self._envelope
+                # Soft knee compression
+                knee_start = threshold_db - knee_db / 2.0
+                knee_end = threshold_db + knee_db / 2.0
+                
+                if self._envelope <= knee_start:
+                    # Below knee region - no compression
+                    gain_reduction_db = 0.0
+                elif self._envelope <= knee_end:
+                    # In knee region - smooth transition
+                    # Calculate compression amount in knee region
+                    knee_ratio = 1.0 + (ratio - 1.0) * ((self._envelope - knee_start) / knee_db)
+                    gain_reduction_db = (self._envelope - knee_start) * (1.0 - 1.0/knee_ratio)
+                else:
+                    # Above knee region - full compression
+                    gain_reduction_db = threshold_db + (self._envelope - threshold_db) / ratio - self._envelope
 
             target_gain = 10 ** (gain_reduction_db / 20.0)
 

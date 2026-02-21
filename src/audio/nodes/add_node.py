@@ -32,18 +32,28 @@ class AddNode(AudioNode):
     
     def process(self, input_buffer: np.ndarray, sample_rate: int) -> np.ndarray:
         """
-        Sum the input. 
+        Sum input signals with optional normalization.
         
-        Note: In a multi-input graph context, the graph engine will handle
-        routing multiple audio sources to this node's inputs.
-        This process method receives the already-mixed signal from the graph.
-        For proper 2-input mixing, the graph should call this with the sum of both inputs.
+        For multi-input operation:
+        - Sums all connected inputs
+        - Applies normalization if enabled
         
-        For now, this acts as a pass-through with normalization applied.
+        Falls back to single input passthrough if only one input.
         """
         normalize = self.get_parameter("normalize")
         
-        output = input_buffer.astype(np.float32)
+        # Handle separate inputs
+        if isinstance(input_buffer, list):
+            if len(input_buffer) == 0:
+                return np.zeros_like(input_buffer[0]) if input_buffer else np.array([], dtype=np.float32)
+            
+            # Sum all inputs
+            output = np.zeros_like(input_buffer[0])
+            for buf in input_buffer:
+                output += buf
+        else:
+            # Single buffer (legacy or single input)
+            output = input_buffer.astype(np.float32)
         
         if normalize:
             # Prevent clipping on sum by normalizing
