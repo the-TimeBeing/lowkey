@@ -3,8 +3,14 @@ import dearpygui.dearpygui as dpg
 from typing import Dict, List, Optional, Tuple, Type
 import json
 import os
-import tkinter as tk
-from tkinter import filedialog
+import sys
+
+try:
+    import tkinter as tk
+    from tkinter import filedialog
+    HAS_TKINTER = True
+except ImportError:
+    HAS_TKINTER = False
 
 from src.audio.engine import AudioEngine
 from src.audio.nodes import (
@@ -106,11 +112,19 @@ class LowkeyApp:
         self._control_panel = None
         self._palette_window = None
         
+        # Zoom state
+        self._zoom_level = 1.0
+        self._zoom_min = 0.3
+        self._zoom_max = 3.0
+        self._zoom_speed = 0.1
+        self._zoom_fonts: Dict[float, int] = {}
+        self._base_font_size = 13
+        
     def setup(self):
         """Initialize DearPyGui context and create UI"""
         dpg.create_context()
         
-        # Register fonts
+        self._setup_zoom_fonts()
         self._setup_theme()
         
         # Create windows
@@ -183,6 +197,45 @@ class LowkeyApp:
                           width=graph_width,
                           height=content_height)
     
+    @staticmethod
+    def _find_system_font():
+        """Locate a usable TTF font on the system"""
+        if sys.platform == 'win32':
+            windir = os.environ.get('WINDIR', r'C:\Windows')
+            candidates = [
+                os.path.join(windir, 'Fonts', 'segoeui.ttf'),
+                os.path.join(windir, 'Fonts', 'arial.ttf'),
+                os.path.join(windir, 'Fonts', 'tahoma.ttf'),
+            ]
+        elif sys.platform == 'darwin':
+            candidates = [
+                '/System/Library/Fonts/Helvetica.ttc',
+                '/System/Library/Fonts/SFNSText.ttf',
+            ]
+        else:
+            candidates = [
+                '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf',
+                '/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf',
+            ]
+        for path in candidates:
+            if os.path.exists(path):
+                return path
+        return None
+
+    def _setup_zoom_fonts(self):
+        """Pre-create fonts at discrete zoom levels for node editor scaling"""
+        font_path = self._find_system_font()
+        if not font_path:
+            return
+        zoom_steps = [
+            0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9,
+            1.0, 1.1, 1.2, 1.3, 1.5, 1.7, 2.0, 2.5, 3.0
+        ]
+        with dpg.font_registry():
+            for zoom in zoom_steps:
+                size = max(8, round(self._base_font_size * zoom))
+                self._zoom_fonts[zoom] = dpg.add_font(font_path, size)
+
     def _setup_theme(self):
         """Setup the application theme"""
         with dpg.theme() as global_theme:
@@ -316,7 +369,7 @@ class LowkeyApp:
             no_close=True
         )
         
-        dpg.add_text("Select node/link + Delete to remove", color=(120, 120, 120), parent=self._main_window)
+        dpg.add_text("Delete: remove selection | Scroll: zoom | Middle-drag: pan", color=(120, 120, 120), parent=self._main_window)
         
         self._node_editor = dpg.add_node_editor(
             callback=self._on_link_created,
@@ -327,9 +380,10 @@ class LowkeyApp:
         )
         dpg.bind_item_theme(self._node_editor, self._node_theme)
         
-        # Register keyboard handler for Delete key
+        # Register keyboard and mouse handlers
         with dpg.handler_registry():
             dpg.add_key_press_handler(dpg.mvKey_Delete, callback=self._on_delete_key_pressed)
+            dpg.add_mouse_wheel_handler(callback=self._on_mouse_wheel)
     
     def _create_inspector(self):
         """Create the right panel for node parameter editing"""
@@ -586,6 +640,69 @@ class LowkeyApp:
                 self._selected_node_id = None
                 self._update_inspector()
     
+    def _on_mouse_wheel(self, sender, app_data):
+        """Handle mouse wheel for zoom — scale node positions relative to cursor"""
+        if not self._node_editor:
+            return
+        
+        mouse_pos = dpg.get_mouse_pos()
+        
+        try:
+            editor_pos = dpg.get_item_pos(self._main_window)
+        except Exception:
+            return
+        
+        try:
+            editor_size = [dpg.get_item_width(self._main_window), dpg.get_item_height(self._main_window)]
+        except Exception:
+            return
+        
+        if not (editor_pos[0] <= mouse_pos[0] <= editor_pos[0] + editor_size[0] and
+                editor_pos[1] <= mouse_pos[1] <= editor_pos[1] + editor_size[1]):
+            return
+        
+        scroll_delta = app_data
+        old_zoom = self._zoom_level
+        
+        if scroll_delta > 0:
+            self._zoom_level = min(self._zoom_max, self._zoom_level + self._zoom_speed)
+        elif scroll_delta < 0:
+            self._zoom_level = max(self._zoom_min, self._zoom_level - self._zoom_speed)
+        
+        if old_zoom == self._zoom_level:
+            return
+        
+        scale_factor = self._zoom_level / old_zoom
+        
+        pivot_x = mouse_pos[0] - editor_pos[0]
+        pivot_y = mouse_pos[1] - editor_pos[1]
+        
+        for node_id, dpg_node_id in self._node_ui_map.items():
+            try:
+                pos = dpg.get_item_pos(dpg_node_id)
+                new_x = pivot_x + (pos[0] - pivot_x) * scale_factor
+                new_y = pivot_y + (pos[1] - pivot_y) * scale_factor
+                dpg.set_item_pos(dpg_node_id, [new_x, new_y])
+            except Exception:
+                continue
+
+        self._apply_zoom_visuals()
+
+    def _apply_zoom_visuals(self):
+        """Update font and widget sizes to match current zoom level"""
+        if self._zoom_fonts:
+            nearest = min(self._zoom_fonts.keys(), key=lambda z: abs(z - self._zoom_level))
+            dpg.bind_item_font(self._node_editor, self._zoom_fonts[nearest])
+
+        base_plot_w, base_plot_h = 120, 40
+        for node_id, plot_id in self._waveform_plots.items():
+            try:
+                new_w = max(40, int(base_plot_w * self._zoom_level))
+                new_h = max(15, int(base_plot_h * self._zoom_level))
+                dpg.configure_item(plot_id, width=new_w, height=new_h)
+            except Exception:
+                continue
+
     def _update_inspector(self):
         """Update the inspector panel for the selected node"""
         # Clear existing content
@@ -964,7 +1081,7 @@ class LowkeyApp:
         self._update_inspector()
     
     def _on_save(self, sender=None, app_data=None):
-        """Save the current graph using native file dialog"""
+        """Save the current graph"""
         # Update node positions from UI
         for node_id, dpg_node in self._node_ui_map.items():
             node = self.graph.get_node(node_id)
@@ -972,49 +1089,59 @@ class LowkeyApp:
                 pos = dpg.get_item_pos(dpg_node)
                 node.position = tuple(pos)
         
-        # Native Windows file dialog
-        root = tk.Tk()
-        root.withdraw()
-        root.attributes('-topmost', True)
-        
-        filepath = filedialog.asksaveasfilename(
-            title="Save Graph",
-            defaultextension=".json",
-            filetypes=[("JSON files", "*.json"), ("All files", "*.*")],
-            initialfile="graph.json"
-        )
-        root.destroy()
-        
-        if filepath:
-            self.graph.save(filepath)
-            dpg.set_value(self._status_text, f"Saved: {os.path.basename(filepath)}")
+        if HAS_TKINTER:
+            root = tk.Tk()
+            root.withdraw()
+            root.attributes('-topmost', True)
+            filepath = filedialog.asksaveasfilename(
+                title="Save Graph",
+                defaultextension=".json",
+                filetypes=[("JSON files", "*.json"), ("All files", "*.*")],
+                initialfile="graph.json"
+            )
+            root.destroy()
+            if filepath:
+                self.graph.save(filepath)
+                dpg.set_value(self._status_text, f"Saved: {os.path.basename(filepath)}")
+        else:
+            with dpg.file_dialog(label="Save Graph", callback=self._do_save, width=600, height=400, default_filename="graph.json"):
+                dpg.add_file_extension(".json")
+    
+    def _do_save(self, sender, app_data):
+        """Callback for save file dialog (used when tkinter unavailable)"""
+        if app_data.get('file_path_name'):
+            self.graph.save(app_data['file_path_name'])
+            dpg.set_value(self._status_text, f"Saved: {os.path.basename(app_data['file_path_name'])}")
     
     def _on_open(self, sender=None, app_data=None):
-        """Open a saved graph using native file dialog"""
-        root = tk.Tk()
-        root.withdraw()
-        root.attributes('-topmost', True)
-        
-        filepath = filedialog.askopenfilename(
-            title="Open Graph",
-            filetypes=[("JSON files", "*.json"), ("All files", "*.*")]
-        )
-        root.destroy()
-        
-        if not filepath:
-            return
-        
+        """Open a saved graph"""
+        if HAS_TKINTER:
+            root = tk.Tk()
+            root.withdraw()
+            root.attributes('-topmost', True)
+            filepath = filedialog.askopenfilename(
+                title="Open Graph",
+                filetypes=[("JSON files", "*.json"), ("All files", "*.*")]
+            )
+            root.destroy()
+            if filepath:
+                self._do_open_file(filepath)
+        else:
+            with dpg.file_dialog(label="Open Graph", callback=self._do_open_callback, width=600, height=400):
+                dpg.add_file_extension(".json")
+    
+    def _do_open_callback(self, sender, app_data):
+        """Callback for open file dialog (when tkinter unavailable)"""
+        if app_data.get('file_path_name'):
+            self._do_open_file(app_data['file_path_name'])
+    
+    def _do_open_file(self, filepath: str):
+        """Load a graph from filepath"""
         self._on_new()  # Clear current graph
-        
-        # Load graph
         self.graph = AudioGraph.load(filepath, NODE_REGISTRY)
         self.engine.graph = self.graph
-        
-        # Recreate UI nodes
         for node in self.graph.get_all_nodes():
             self._create_ui_node(node)
-        
-        # Recreate visual connections
         for conn in self.graph.get_connections():
             src_attr = dst_attr = None
             for attr_id, (node_id, is_output, param_name) in self._attribute_map.items():
@@ -1026,7 +1153,6 @@ class LowkeyApp:
                 link_id = dpg.add_node_link(src_attr, dst_attr, parent=self._node_editor)
                 link_key = (conn.source_node_id, conn.target_node_id, conn.target_parameter)
                 self._link_ui_map[link_key] = link_id
-        
         dpg.set_value(self._status_text, f"Loaded: {os.path.basename(filepath)}")
     
     def _on_exit(self, sender=None, app_data=None):
@@ -1053,41 +1179,57 @@ class LowkeyApp:
     
     def _on_assign_macro(self, sender=None, app_data=None):
         """Assign current graph to a macro by selecting a saved graph file"""
-        root = tk.Tk()
-        root.withdraw()
-        root.attributes('-topmost', True)
-        
-        filepath = filedialog.askopenfilename(
-            title="Select Graph File for Macro",
-            filetypes=[("JSON files", "*.json"), ("All files", "*.*")]
-        )
-        root.destroy()
-        
-        if filepath:
-            # Load the selected graph as the current macro
+        if HAS_TKINTER:
+            root = tk.Tk()
+            root.withdraw()
+            root.attributes('-topmost', True)
+            filepath = filedialog.askopenfilename(
+                title="Select Graph File for Macro",
+                filetypes=[("JSON files", "*.json"), ("All files", "*.*")]
+            )
+            root.destroy()
+            if filepath:
+                try:
+                    self._load_preset_file(filepath)
+                    dpg.set_value(self._status_text, f"Macro loaded: {os.path.basename(filepath)}")
+                except Exception as e:
+                    dpg.set_value(self._status_text, f"Macro load failed: {str(e)}")
+        else:
+            with dpg.file_dialog(label="Select Graph for Macro", callback=self._do_assign_macro_callback, width=600, height=400):
+                dpg.add_file_extension(".json")
+    
+    def _do_assign_macro_callback(self, sender, app_data):
+        if app_data.get('file_path_name'):
             try:
-                temp_graph = AudioGraph.load(filepath, NODE_REGISTRY)
-                # For now, just load it directly. In future, we could save macro assignments
-                self._load_preset_file(filepath)
-                dpg.set_value(self._status_text, f"Macro loaded: {os.path.basename(filepath)}")
+                self._load_preset_file(app_data['file_path_name'])
+                dpg.set_value(self._status_text, f"Macro loaded: {os.path.basename(app_data['file_path_name'])}")
             except Exception as e:
                 dpg.set_value(self._status_text, f"Macro load failed: {str(e)}")
     
     def _on_load_macro(self, sender=None, app_data=None):
         """Load a macro (same as load preset for now)"""
-        root = tk.Tk()
-        root.withdraw()
-        root.attributes('-topmost', True)
-        
-        filepath = filedialog.askopenfilename(
-            title="Load Macro",
-            filetypes=[("JSON files", "*.json"), ("All files", "*.*")]
-        )
-        root.destroy()
-        
-        if filepath:
+        if HAS_TKINTER:
+            root = tk.Tk()
+            root.withdraw()
+            root.attributes('-topmost', True)
+            filepath = filedialog.askopenfilename(
+                title="Load Macro",
+                filetypes=[("JSON files", "*.json"), ("All files", "*.*")]
+            )
+            root.destroy()
+            if filepath:
+                try:
+                    self._load_preset_file(filepath)
+                except Exception as e:
+                    dpg.set_value(self._status_text, f"Macro load failed: {str(e)}")
+        else:
+            with dpg.file_dialog(label="Load Macro", callback=self._do_load_macro_callback, width=600, height=400):
+                dpg.add_file_extension(".json")
+    
+    def _do_load_macro_callback(self, sender, app_data):
+        if app_data.get('file_path_name'):
             try:
-                self._load_preset_file(filepath)
+                self._load_preset_file(app_data['file_path_name'])
             except Exception as e:
                 dpg.set_value(self._status_text, f"Macro load failed: {str(e)}")
     
