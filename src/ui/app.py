@@ -10,19 +10,44 @@ from src.audio.engine import AudioEngine
 from src.audio.nodes import (
     AudioNode, NodeParameter, ParameterType,
     InputNode, OutputNode, GainNode, 
-    DistortionNode, LowPassNode, PitchShiftNode
+    DistortionNode, LowPassNode, PitchShiftNode,
+    CompressorNode, ParametricEQNode, AddNode,
+    MultiplyNode, DelayNode, SaturationNode,
+    BitDepthReductionNode, SampleRateReductionNode,
+    SpectralTiltNode, LimiterNode
+)
+from src.audio.control import (
+    ControlNode, ConstantNode, LFONode, SmootherNode,
+    MapperNode, EnvelopeFollowerNode, ControlMathNode
 )
 from src.graph.graph import AudioGraph, Connection
 
 
 # Node type registry
-NODE_REGISTRY: Dict[str, Type[AudioNode]] = {
+NODE_REGISTRY: Dict[str, Type] = {
     "input": InputNode,
     "output": OutputNode,
     "gain": GainNode,
     "distortion": DistortionNode,
     "lowpass": LowPassNode,
     "pitch_shift": PitchShiftNode,
+    "compressor": CompressorNode,
+    "parametric_eq": ParametricEQNode,
+    "add": AddNode,
+    "multiply": MultiplyNode,
+    "delay": DelayNode,
+    "saturation": SaturationNode,
+    "bit_depth_reduction": BitDepthReductionNode,
+    "sample_rate_reduction": SampleRateReductionNode,
+    "spectral_tilt": SpectralTiltNode,
+    "limiter": LimiterNode,
+    # Control nodes (Phase 2)
+    "constant": ConstantNode,
+    "lfo": LFONode,
+    "smoother": SmootherNode,
+    "mapper": MapperNode,
+    "envelope_follower": EnvelopeFollowerNode,
+    "control_math": ControlMathNode,
 }
 
 # Colors for different node types
@@ -32,7 +57,24 @@ NODE_COLORS = {
     "gain": (100, 150, 200),       # Blue
     "distortion": (200, 150, 100), # Orange
     "lowpass": (150, 100, 200),    # Purple
-    "pitch_shift": (200, 200, 100) # Yellow
+    "pitch_shift": (200, 200, 100), # Yellow
+    "compressor": (180, 150, 200),  # Light purple
+    "parametric_eq": (150, 180, 200), # Light blue
+    "add": (200, 180, 100),         # Light orange
+    "multiply": (180, 200, 150),    # Light green
+    "delay": (200, 200, 150),       # Light yellow
+    "saturation": (200, 150, 150),  # Light red
+    "bit_depth_reduction": (150, 150, 200),  # Light blue-gray
+    "sample_rate_reduction": (200, 150, 200),  # Light magenta
+    "spectral_tilt": (150, 200, 150),  # Light green
+    "limiter": (200, 180, 120),  # Light orange-brown
+    # Control nodes - cyan/teal theme
+    "constant": (100, 200, 200),    # Cyan
+    "lfo": (150, 220, 200),         # Light cyan
+    "smoother": (120, 200, 220),    # Light blue-cyan
+    "mapper": (100, 180, 200),      # Blue-cyan
+    "envelope_follower": (140, 210, 210), # Cyan-blue
+    "control_math": (110, 190, 210), # Slate cyan
 }
 
 
@@ -46,8 +88,16 @@ class LowkeyApp:
         # UI state
         self._selected_node_id: Optional[str] = None
         self._node_ui_map: Dict[str, int] = {}  # audio node id -> dpg node id
-        self._link_ui_map: Dict[Tuple[str, str], int] = {}  # (src, dst) -> dpg link id
-        self._attribute_map: Dict[int, Tuple[str, bool]] = {}  # dpg attr id -> (node_id, is_output)
+        self._link_ui_map: Dict[Tuple[str, str, Optional[str]], int] = {}  # (src, dst, param) -> dpg link id
+        self._attribute_map: Dict[int, Tuple[str, bool, Optional[str]]] = {}  # dpg attr id -> (node_id, is_output, param_name)
+        
+        # Visualization
+        self._waveform_plots: Dict[str, int] = {}  # node_id -> plot_id
+        self._visualization_enabled = False
+        
+        # Device selector widget IDs
+        self._input_device_combo_id = None
+        self._output_device_combo_id = None
         
         # Window IDs
         self._main_window = None
@@ -175,6 +225,17 @@ class LowkeyApp:
                 dpg.add_separator()
                 dpg.add_menu_item(label="Exit", callback=self._on_exit)
             
+            with dpg.menu(label="Macros"):
+                dpg.add_menu_item(label="Assign Current Graph to Macro...", callback=self._on_assign_macro)
+                dpg.add_menu_item(label="Load Macro...", callback=self._on_load_macro)
+                dpg.add_separator()
+                # Quick macro slots
+                for i in range(1, 6):
+                    dpg.add_menu_item(label=f"Save Macro {i}", callback=self._on_save_macro_slot, user_data=i)
+                    dpg.add_menu_item(label=f"Load Macro {i}", callback=self._on_load_macro_slot, user_data=i)
+                    if i < 5:
+                        dpg.add_separator()
+            
         
             with dpg.menu(label="Help"):
                 dpg.add_menu_item(label="About", callback=self._on_about)
@@ -201,6 +262,8 @@ class LowkeyApp:
         with dpg.group(horizontal=True, parent=self._control_panel):
             dpg.add_button(label="Start", callback=self._on_audio_start, width=60)
             dpg.add_button(label="Stop", callback=self._on_audio_stop, width=60)
+            dpg.add_spacer(width=15)
+            dpg.add_button(label="Bypass", callback=self._on_bypass_toggle, width=60)
             dpg.add_spacer(width=15)
             self._status_text = dpg.add_text("Status: Stopped", color=(200, 200, 200))
             dpg.add_spacer(width=15)
@@ -302,8 +365,8 @@ class LowkeyApp:
             # Singleton already exists
             print(f"Cannot add node: {e}")
     
-    def _create_ui_node(self, node: AudioNode):
-        """Create a DearPyGui node for an audio node"""
+    def _create_ui_node(self, node):
+        """Create a DearPyGui node for an audio or control node"""
         color = NODE_COLORS.get(node.node_type, (150, 150, 150))
         
         with dpg.node(
@@ -320,17 +383,67 @@ class LowkeyApp:
                     dpg.add_theme_color(dpg.mvNodeCol_TitleBarSelected, tuple(min(c + 40, 255) for c in color) + (255,), category=dpg.mvThemeCat_Nodes)
             dpg.bind_item_theme(dpg_node, node_theme)
             
-            # Input attribute (if node has inputs)
+            # Input attributes (if node has inputs)
             if node.num_inputs > 0:
-                with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Input) as attr:
-                    dpg.add_text("Audio In")
-                    self._attribute_map[attr] = (node.id, False)
+                for i in range(node.num_inputs):
+                    with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Input) as attr:
+                        # Different labels for audio vs control inputs
+                        if hasattr(node, '__class__') and 'Control' in str(node.__class__.__bases__):
+                            dpg.add_text(f"Control In {i}" if node.num_inputs > 1 else "Control In")
+                        else:
+                            dpg.add_text(f"Audio In {i}" if node.num_inputs > 1 else "Audio In")
+                        self._attribute_map[attr] = (node.id, False, None)
             
             # Output attribute (if node has outputs)
             if node.num_outputs > 0:
                 with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Output) as attr:
-                    dpg.add_text("Audio Out")
-                    self._attribute_map[attr] = (node.id, True)
+                    # Different labels for audio vs control outputs
+                    if hasattr(node, '__class__') and 'Control' in str(node.__class__.__bases__):
+                        dpg.add_text("Control Out")
+                    else:
+                        dpg.add_text("Audio Out")
+                    self._attribute_map[attr] = (node.id, True, None)
+            
+            # Parameter input attributes (for AudioNodes that can be modulated)
+            param_defs = []
+            try:
+                getter = getattr(node, 'get_parameter_definitions', None)
+                if callable(getter):
+                    param_defs = getter()
+            except Exception:
+                param_defs = []
+
+            for param_def in param_defs:
+                # Only add modulation inputs for numeric parameters
+                if param_def.param_type in [ParameterType.FLOAT, ParameterType.INT]:
+                    with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Input) as attr:
+                        dpg.add_text(f"{param_def.name}")
+                        # Use negative input index to indicate parameter modulation
+                        self._attribute_map[attr] = (node.id, False, param_def.name)
+            
+            # Waveform visualization for audio nodes
+            is_control = False
+            try:
+                if 'Control' in str(node.__class__.__bases__):
+                    is_control = True
+            except Exception:
+                is_control = False
+
+            if not is_control:
+                with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Static):
+                    # Create a small plot for waveform visualization
+                    with dpg.plot(width=120, height=40, no_title=True, no_menus=True, no_box_select=True) as plot_id:
+                        dpg.add_plot_axis(dpg.mvXAxis, no_tick_marks=True, no_tick_labels=True)
+                        with dpg.plot_axis(dpg.mvYAxis, no_tick_marks=True, no_tick_labels=True):
+                                # Initialize with zeros
+                                waveform_data = [0.0] * 64
+                                x = list(range(len(waveform_data)))
+                                dpg.add_line_series(x, waveform_data, parent=dpg.last_item())
+                    
+                    # Store plot ID for updates
+                    if not hasattr(self, '_waveform_plots'):
+                        self._waveform_plots = {}
+                    self._waveform_plots[node.id] = plot_id
         
         self._node_ui_map[node.id] = dpg_node
         
@@ -342,6 +455,11 @@ class LowkeyApp:
     def _on_node_clicked(self, sender, app_data, user_data):
         """Handle node selection"""
         self._selected_node_id = user_data
+        # Try to focus the clicked node (visual feedback)
+        try:
+            dpg.focus_item(sender)
+        except Exception:
+            pass
         self._update_inspector()
     
     def _on_link_created(self, sender, app_data):
@@ -352,41 +470,56 @@ class LowkeyApp:
             print(f"Unknown attributes: {attr1}, {attr2}")
             return
         
-        node1_id, node1_is_output = self._attribute_map[attr1]
-        node2_id, node2_is_output = self._attribute_map[attr2]
+        node1_id, node1_is_output, node1_param = self._attribute_map[attr1]
+        node2_id, node2_is_output, node2_param = self._attribute_map[attr2]
         
-        # Determine which is source (output) and which is target (input)
+        # Determine connection type
         if node1_is_output and not node2_is_output:
-            # attr1 is output, attr2 is input - correct order
+            # attr1 is output, attr2 is input
             src_node_id, dst_node_id = node1_id, node2_id
             src_attr, dst_attr = attr1, attr2
+            target_param = node2_param
         elif node2_is_output and not node1_is_output:
-            # attr2 is output, attr1 is input - swap
+            # attr2 is output, attr1 is input
             src_node_id, dst_node_id = node2_id, node1_id
             src_attr, dst_attr = attr2, attr1
+            target_param = node1_param
         else:
             # Invalid: both outputs or both inputs
             print("Invalid connection: must connect output to input")
             return
         
         # Create connection in graph
-        if self.graph.connect(src_node_id, dst_node_id):
+        if self.graph.connect(src_node_id, dst_node_id, target_parameter=target_param):
             # Create the visual link in DearPyGui
             link_id = dpg.add_node_link(src_attr, dst_attr, parent=self._node_editor)
-            self._link_ui_map[(src_node_id, dst_node_id)] = link_id
+            # Use tuple that includes parameter for parameter connections
+            link_key = (src_node_id, dst_node_id, target_param)
+            self._link_ui_map[link_key] = link_id
         else:
-            print(f"Connection failed (cycle or already connected)")
+            print(f"Connection failed (cycle, already connected, or invalid parameter)")
     
     def _on_link_deleted(self, sender, app_data):
         """Handle deleting a connection"""
         link_id = app_data
-        
         # Find which connection this link represents
-        for (src_id, dst_id), stored_link_id in list(self._link_ui_map.items()):
+        for link_key, stored_link_id in list(self._link_ui_map.items()):
             if stored_link_id == link_id:
-                # Remove from graph
-                self.graph.disconnect(src_id, dst_id)
-                del self._link_ui_map[(src_id, dst_id)]
+                # Unpack stored key (src_id, dst_id, param)
+                try:
+                    src_id, dst_id, param = link_key
+                except Exception:
+                    # Fallback for older key shapes
+                    src_id, dst_id = link_key[0], link_key[1]
+                    param = None
+
+                # Remove from graph (include parameter if present)
+                if param is not None:
+                    self.graph.disconnect(src_id, dst_id, target_parameter=param)
+                else:
+                    self.graph.disconnect(src_id, dst_id)
+
+                del self._link_ui_map[link_key]
                 break
     
     def _on_delete_key_pressed(self, sender, app_data):
@@ -394,15 +527,21 @@ class LowkeyApp:
         # Delete selected links
         selected_links = dpg.get_selected_links(self._node_editor)
         for link_id in selected_links:
-            for (src_id, dst_id), stored_link_id in list(self._link_ui_map.items()):
+            for link_key, stored_link_id in list(self._link_ui_map.items()):
                 if stored_link_id == link_id:
-                    self.graph.disconnect(src_id, dst_id)
-                    del self._link_ui_map[(src_id, dst_id)]
+                    src_id, dst_id, param = link_key
+                    self.graph.disconnect(src_id, dst_id, target_parameter=param)
+                    del self._link_ui_map[link_key]
                     dpg.delete_item(link_id)
                     break
         
-        # Delete selected nodes
-        selected_nodes = dpg.get_selected_nodes(self._node_editor)
+        # Delete selected nodes (include our internally-selected node)
+        selected_nodes = list(dpg.get_selected_nodes(self._node_editor))
+        if self._selected_node_id is not None:
+            ui_id = self._node_ui_map.get(self._selected_node_id)
+            if ui_id and ui_id not in selected_nodes:
+                selected_nodes.append(ui_id)
+
         for dpg_node_id in selected_nodes:
             # Find audio node ID
             audio_node_id = None
@@ -419,14 +558,22 @@ class LowkeyApp:
                 continue  # Can't delete Input/Output nodes
             
             # Remove connections
-            for (src_id, dst_id), link_id in list(self._link_ui_map.items()):
+            for link_key, link_id in list(self._link_ui_map.items()):
+                src_id, dst_id, param = link_key
+                
                 if src_id == audio_node_id or dst_id == audio_node_id:
-                    self.graph.disconnect(src_id, dst_id)
+                    self.graph.disconnect(src_id, dst_id, target_parameter=param)
                     dpg.delete_item(link_id)
-                    del self._link_ui_map[(src_id, dst_id)]
+                    del self._link_ui_map[link_key]
             
             # Remove from attribute map
-            for attr_id, (node_id, _) in list(self._attribute_map.items()):
+            for attr_id, attr_val in list(self._attribute_map.items()):
+                # attr_val expected to be a tuple like (node_id, is_output, param)
+                try:
+                    node_id = attr_val[0]
+                except Exception:
+                    node_id = None
+
                 if node_id == audio_node_id:
                     del self._attribute_map[attr_id]
             
@@ -497,20 +644,31 @@ class LowkeyApp:
         devices = self.engine.get_input_devices()
         current_device = self.engine.get_current_input_device()
         
-        # Build device list for combo
+        # Build device list for combo - consolidate redundant API names
         device_names = []
         current_name = "(Select device)"
         
+        # Group devices by name, removing API prefix duplication
+        seen_names = set()
         for device in devices:
-            name = f"{device['name']} ({device.get('hostapi_name', '')})"
-            device_names.append(name)
-            if device['index'] == current_device:
-                current_name = name
+            device_name = device['name'].strip()
+            # Remove leading API names to consolidate duplicates
+            if device_name.startswith(('MME: ', 'DirectSound: ', 'WASAPI: ', 'WDM-KS: ')):
+                # Extract just the device name part
+                device_name = device_name.split(': ', 1)[1] if ': ' in device_name else device_name
+            
+            # Avoid showing same device multiple times across different APIs
+            if device_name not in seen_names or len(devices) <= 3:  # Show all if few devices
+                name = device_name
+                device_names.append(name)
+                seen_names.add(device_name)
+                if device['index'] == current_device:
+                    current_name = name
         
         if not device_names:
             device_names = ["(No devices found)"]
         
-        dpg.add_combo(
+        self._input_device_combo_id = dpg.add_combo(
             items=device_names,
             default_value=current_name,
             callback=self._on_inspector_input_device_changed,
@@ -521,13 +679,15 @@ class LowkeyApp:
     def _create_output_device_selector(self):
         """Create output device selector in inspector"""
         dpg.add_text("Output Device")
+        dpg.add_text("💡 Select virtual audio device for Discord/Skype mic input", 
+                    color=(150, 200, 255), wrap=250)
         
         # Get compatible outputs based on current input
         current_input = self.engine.get_current_input_device()
         devices = self.engine.get_output_devices(for_input_device=current_input)
         current_device = self.engine.get_current_output_device()
         
-        # Build device list for combo
+        # Build device list for combo - consolidate redundant API names
         device_names = []
         current_name = "(Select device)"
         
@@ -536,11 +696,22 @@ class LowkeyApp:
         elif not devices:
             device_names = ["(No compatible devices)"]
         else:
+            # Group devices by name, removing API prefix duplication
+            seen_names = set()
             for device in devices:
-                name = f"{device['name']} ({device.get('hostapi_name', '')})"
-                device_names.append(name)
-                if device['index'] == current_device:
-                    current_name = name
+                device_name = device['name'].strip()
+                # Remove leading API names to consolidate duplicates
+                if device_name.startswith(('MME: ', 'DirectSound: ', 'WASAPI: ', 'WDM-KS: ')):
+                    # Extract just the device name part
+                    device_name = device_name.split(': ', 1)[1] if ': ' in device_name else device_name
+                
+                # Avoid showing same device multiple times
+                if device_name not in seen_names or len(devices) <= 3:
+                    name = device_name
+                    device_names.append(name)
+                    seen_names.add(device_name)
+                    if device['index'] == current_device:
+                        current_name = name
         
         dpg.add_combo(
             items=device_names,
@@ -559,12 +730,18 @@ class LowkeyApp:
         selected_name = app_data
         
         for device in devices:
-            name = f"{device['name']} ({device.get('hostapi_name', '')})"
-            if name == selected_name:
+            # Match against the clean device name (same format as display)
+            device_name = device['name'].strip()
+            if device_name.startswith(('MME: ', 'DirectSound: ', 'WASAPI: ', 'WDM-KS: ')):
+                device_name = device_name.split(': ', 1)[1] if ': ' in device_name else device_name
+            
+            if device_name == selected_name:
                 self.engine.set_input_device(device['index'])
-                # Refresh inspector to update output device list if output node is selected
-                # But we're on input node, so just update menus
-                self._populate_output_menu()
+                # Update the output device selector to show compatible devices
+                self._refresh_output_device_selector()
+                # Update input combo to ensure selection persists
+                if self._input_device_combo_id:
+                    dpg.set_value(self._input_device_combo_id, selected_name)
                 break
     
     def _on_inspector_output_device_changed(self, sender, app_data, user_data):
@@ -573,10 +750,47 @@ class LowkeyApp:
         selected_name = app_data
         
         for device in devices:
-            name = f"{device['name']} ({device.get('hostapi_name', '')})"
-            if name == selected_name:
+            # Match against the clean device name (same format as display)
+            device_name = device['name'].strip()
+            if device_name.startswith(('MME: ', 'DirectSound: ', 'WASAPI: ', 'WDM-KS: ')):
+                device_name = device_name.split(': ', 1)[1] if ': ' in device_name else device_name
+            
+            if device_name == selected_name:
                 self.engine.set_output_device(device['index'])
+                # Update combo to ensure selection persists
+                if self._output_device_combo_id:
+                    dpg.set_value(self._output_device_combo_id, selected_name)
                 break
+    
+    def _refresh_output_device_selector(self):
+        """Refresh output device selector after input device change"""
+        if not self._output_device_combo_id:
+            return
+        
+        # Get compatible outputs based on current input
+        current_input = self.engine.get_current_input_device()
+        devices = self.engine.get_output_devices(for_input_device=current_input)
+        
+        # Build new device list
+        device_names = []
+        if not devices and current_input is None:
+            device_names = ["(Select input device first)"]
+        elif not devices:
+            device_names = ["(No compatible devices)"]
+        else:
+            seen_names = set()
+            for device in devices:
+                device_name = device['name'].strip()
+                if device_name.startswith(('MME: ', 'DirectSound: ', 'WASAPI: ', 'WDM-KS: ')):
+                    device_name = device_name.split(': ', 1)[1] if ': ' in device_name else device_name
+                
+                if device_name not in seen_names or len(devices) <= 3:
+                    device_names.append(device_name)
+                    seen_names.add(device_name)
+        
+        # Update combo items and reset selection
+        dpg.configure_item(self._output_device_combo_id, items=device_names)
+        dpg.set_value(self._output_device_combo_id, device_names[0] if device_names else "(Select device)")
     
     def _create_parameter_control(self, node: AudioNode, param: NodeParameter):
         """Create a UI control for a node parameter"""
@@ -585,25 +799,42 @@ class LowkeyApp:
         dpg.add_text(param.name.replace("_", " ").title())
         
         if param.param_type == ParameterType.FLOAT:
-            dpg.add_slider_float(
-                default_value=current_value,
-                min_value=param.min_value or 0,
-                max_value=param.max_value or 1,
-                callback=lambda s, a, u: self._on_param_changed(u[0], u[1], a),
-                user_data=(node.id, param.name),
-                width=250,
-                format=f"%.2f {param.unit}"
-            )
+            # Create slider with input field next to it
+            with dpg.group(horizontal=True, width=250):
+                dpg.add_slider_float(
+                    default_value=current_value,
+                    min_value=param.min_value or 0,
+                    max_value=param.max_value or 1,
+                    callback=lambda s, a, u: self._on_param_changed(u[0], u[1], a),
+                    user_data=(node.id, param.name),
+                    width=180
+                )
+                dpg.add_input_float(
+                    default_value=current_value,
+                    callback=lambda s, a, u: self._on_param_changed(u[0], u[1], a),
+                    user_data=(node.id, param.name),
+                    width=60,
+                    step=0,
+                    format=f"%.2f"
+                )
         
         elif param.param_type == ParameterType.INT:
-            dpg.add_slider_int(
-                default_value=current_value,
-                min_value=int(param.min_value or 0),
-                max_value=int(param.max_value or 100),
-                callback=lambda s, a, u: self._on_param_changed(u[0], u[1], a),
-                user_data=(node.id, param.name),
-                width=250
-            )
+            with dpg.group(horizontal=True, width=250):
+                dpg.add_slider_int(
+                    default_value=current_value,
+                    min_value=int(param.min_value or 0),
+                    max_value=int(param.max_value or 100),
+                    callback=lambda s, a, u: self._on_param_changed(u[0], u[1], a),
+                    user_data=(node.id, param.name),
+                    width=180
+                )
+                dpg.add_input_int(
+                    default_value=current_value,
+                    callback=lambda s, a, u: self._on_param_changed(u[0], u[1], a),
+                    user_data=(node.id, param.name),
+                    width=60,
+                    step=0
+                )
         
         elif param.param_type == ParameterType.BOOL:
             dpg.add_checkbox(
@@ -675,6 +906,9 @@ class LowkeyApp:
         
         if self.engine.start():
             dpg.set_value(self._status_text, "Status: Running")
+            # Enable visualization
+            self.graph.enable_visualization(buffer_size=64)
+            self._visualization_enabled = True
         else:
             dpg.set_value(self._status_text, "Status: Failed - try different devices")
     
@@ -682,6 +916,35 @@ class LowkeyApp:
         """Stop audio processing"""
         self.engine.stop()
         dpg.set_value(self._status_text, "Status: Stopped")
+        # Disable visualization
+        self.graph.disable_visualization()
+        self._visualization_enabled = False
+    
+    def _update_waveform_visualizations(self):
+        """Update waveform plots for all nodes"""
+        if not self._visualization_enabled:
+            return
+        
+        for node_id, plot_id in self._waveform_plots.items():
+            viz_data = self.graph.get_visualization_data(node_id)
+            if viz_data is not None:
+                # Update the plot data
+                # Find the line series in the plot
+                plot_children = dpg.get_item_children(plot_id, slot=1)  # slot 1 is the plot area
+                if plot_children:
+                    axis_children = dpg.get_item_children(plot_children[0], slot=1)  # Y axis
+                    if axis_children:
+                        line_series = axis_children[0]  # First child should be the line series
+                        x = list(range(len(viz_data)))
+                        y = viz_data.tolist()
+                        try:
+                            dpg.set_value(line_series, (x, y))
+                        except Exception:
+                            # Fallback: try setting y only
+                            try:
+                                dpg.set_value(line_series, y)
+                            except Exception:
+                                pass
         dpg.set_value(self._input_meter, 0)
         dpg.set_value(self._output_meter, 0)
     
@@ -754,14 +1017,15 @@ class LowkeyApp:
         # Recreate visual connections
         for conn in self.graph.get_connections():
             src_attr = dst_attr = None
-            for attr_id, (node_id, is_output) in self._attribute_map.items():
+            for attr_id, (node_id, is_output, param_name) in self._attribute_map.items():
                 if node_id == conn.source_node_id and is_output:
                     src_attr = attr_id
-                elif node_id == conn.target_node_id and not is_output:
+                elif node_id == conn.target_node_id and not is_output and param_name == conn.target_parameter:
                     dst_attr = attr_id
             if src_attr and dst_attr:
                 link_id = dpg.add_node_link(src_attr, dst_attr, parent=self._node_editor)
-                self._link_ui_map[(conn.source_node_id, conn.target_node_id)] = link_id
+                link_key = (conn.source_node_id, conn.target_node_id, conn.target_parameter)
+                self._link_ui_map[link_key] = link_id
         
         dpg.set_value(self._status_text, f"Loaded: {os.path.basename(filepath)}")
     
@@ -787,11 +1051,134 @@ class LowkeyApp:
             dpg.add_spacer(height=20)
             dpg.add_button(label="Close", callback=lambda: dpg.delete_item(dpg.last_container()))
     
+    def _on_assign_macro(self, sender=None, app_data=None):
+        """Assign current graph to a macro by selecting a saved graph file"""
+        root = tk.Tk()
+        root.withdraw()
+        root.attributes('-topmost', True)
+        
+        filepath = filedialog.askopenfilename(
+            title="Select Graph File for Macro",
+            filetypes=[("JSON files", "*.json"), ("All files", "*.*")]
+        )
+        root.destroy()
+        
+        if filepath:
+            # Load the selected graph as the current macro
+            try:
+                temp_graph = AudioGraph.load(filepath, NODE_REGISTRY)
+                # For now, just load it directly. In future, we could save macro assignments
+                self._load_preset_file(filepath)
+                dpg.set_value(self._status_text, f"Macro loaded: {os.path.basename(filepath)}")
+            except Exception as e:
+                dpg.set_value(self._status_text, f"Macro load failed: {str(e)}")
+    
+    def _on_load_macro(self, sender=None, app_data=None):
+        """Load a macro (same as load preset for now)"""
+        root = tk.Tk()
+        root.withdraw()
+        root.attributes('-topmost', True)
+        
+        filepath = filedialog.askopenfilename(
+            title="Load Macro",
+            filetypes=[("JSON files", "*.json"), ("All files", "*.*")]
+        )
+        root.destroy()
+        
+        if filepath:
+            try:
+                self._load_preset_file(filepath)
+            except Exception as e:
+                dpg.set_value(self._status_text, f"Macro load failed: {str(e)}")
+    
+    def _on_save_macro_slot(self, sender, app_data, user_data):
+        """Save current graph to a macro slot (same as preset slot for now)"""
+        slot_num = user_data
+        macro_dir = os.path.join(os.path.dirname(__file__), "..", "..", "macros")
+        os.makedirs(macro_dir, exist_ok=True)
+        
+        filepath = os.path.join(macro_dir, f"macro_{slot_num}.json")
+        try:
+            self.graph.save(filepath)
+            dpg.set_value(self._status_text, f"Macro {slot_num} saved")
+        except Exception as e:
+            dpg.set_value(self._status_text, f"Macro save failed: {str(e)}")
+    
+    def _on_load_macro_slot(self, sender, app_data, user_data):
+        """Load a macro from a slot"""
+        slot_num = user_data
+        macro_dir = os.path.join(os.path.dirname(__file__), "..", "..", "macros")
+        filepath = os.path.join(macro_dir, f"macro_{slot_num}.json")
+        
+        if os.path.exists(filepath):
+            try:
+                self._load_preset_file(filepath)
+            except Exception as e:
+                dpg.set_value(self._status_text, f"Macro load failed: {str(e)}")
+        else:
+            dpg.set_value(self._status_text, f"No macro in slot {slot_num}")
+    
+    def _load_preset_file(self, filepath: str):
+        """Load a preset file and recreate the UI"""
+        # Stop audio processing during load
+        was_running = self.engine.is_running()
+        if was_running:
+            self.engine.stop()
+        
+        # Load the graph
+        self.graph = AudioGraph.load(filepath, NODE_REGISTRY)
+        self.engine.graph = self.graph
+        
+        # Recreate UI nodes
+        for node in self.graph.get_all_nodes():
+            self._create_ui_node(node)
+        
+        # Recreate visual connections
+        for conn in self.graph.get_connections():
+            src_attr = dst_attr = None
+            for attr_id, (node_id, is_output, param_name) in self._attribute_map.items():
+                if node_id == conn.source_node_id and is_output:
+                    src_attr = attr_id
+                elif node_id == conn.target_node_id and not is_output and param_name == conn.target_parameter:
+                    dst_attr = attr_id
+            if src_attr and dst_attr:
+                link_id = dpg.add_node_link(src_attr, dst_attr, parent=self._node_editor)
+                link_key = (conn.source_node_id, conn.target_node_id, conn.target_parameter)
+                self._link_ui_map[link_key] = link_id
+        
+        # Update inspector
+        self._update_inspector()
+        
+        # Restart audio if it was running
+        if was_running:
+            self.engine.start()
+        
+        dpg.set_value(self._status_text, f"Loaded preset: {os.path.basename(filepath)}")
+    
+    def _on_bypass_toggle(self, sender=None, app_data=None):
+        """Toggle between current graph and bypass macro"""
+        bypass_path = os.path.join(os.path.dirname(__file__), "..", "..", "macros", "bypass.json")
+        if os.path.exists(bypass_path):
+            try:
+                self._load_preset_file(bypass_path)
+            except Exception as e:
+                dpg.set_value(self._status_text, f"Bypass failed: {str(e)}")
+        else:
+            dpg.set_value(self._status_text, "Bypass macro not found")
+    
     def run(self):
         """Run the application main loop"""
         dpg.show_viewport()
+        # Set up frame callback for visualization updates
+        dpg.set_frame_callback(1, self._frame_callback)
         dpg.start_dearpygui()
         self.cleanup()
+    
+    def _frame_callback(self):
+        """Called every frame to update visualizations"""
+        self._update_waveform_visualizations()
+        # Schedule next callback
+        dpg.set_frame_callback(dpg.get_frame_count() + 1, self._frame_callback)
     
     def cleanup(self):
         """Clean up resources"""

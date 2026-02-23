@@ -63,11 +63,13 @@ class AudioNode(ABC):
         self.position: tuple = (0, 0)  # UI position
         self._parameters: Dict[str, Any] = {}
         self._param_definitions: Dict[str, NodeParameter] = {}
+        self._modulations: Dict[str, float] = {}  # Parameter name -> modulation value
         
         # Initialize parameters
         for param in self.get_parameter_definitions():
             self._param_definitions[param.name] = param
             self._parameters[param.name] = param.default
+            self._modulations[param.name] = 0.0  # No modulation by default
     
     @classmethod
     @abstractmethod
@@ -82,6 +84,8 @@ class AudioNode(ABC):
         
         Args:
             input_buffer: Input audio samples (mono, float32, -1 to 1)
+                          For multi-input nodes that need separate inputs,
+                          this may be a list of buffers instead of a single buffer.
             sample_rate: Sample rate in Hz
             
         Returns:
@@ -90,14 +94,40 @@ class AudioNode(ABC):
         pass
     
     def get_parameter(self, name: str) -> Any:
-        """Get a parameter value"""
-        return self._parameters.get(name)
+        """Get a parameter value with modulation applied"""
+        base_value = self._parameters.get(name)
+        modulation = self._modulations.get(name, 0.0)
+        
+        if modulation != 0.0 and name in self._param_definitions:
+            param_def = self._param_definitions[name]
+            # Apply modulation as an offset or scaling depending on parameter type
+            if param_def.param_type in [ParameterType.FLOAT, ParameterType.INT]:
+                # For numeric parameters, add modulation as an offset
+                # Modulation is in the range [-1, 1], scale it appropriately
+                range_size = (param_def.max_value - param_def.min_value) if param_def.max_value is not None and param_def.min_value is not None else 1.0
+                modulation_amount = modulation * range_size * 0.1  # 10% modulation range
+                modulated_value = base_value + modulation_amount
+                
+                # Clamp to parameter range
+                if param_def.min_value is not None:
+                    modulated_value = max(param_def.min_value, modulated_value)
+                if param_def.max_value is not None:
+                    modulated_value = min(param_def.max_value, modulated_value)
+                
+                return modulated_value
+        
+        return base_value
     
     def set_parameter(self, name: str, value: Any) -> None:
         """Set a parameter value with validation"""
         if name in self._param_definitions:
             validated = self._param_definitions[name].validate(value)
             self._parameters[name] = validated
+    
+    def set_modulation(self, param_name: str, modulation_value: float) -> None:
+        """Set modulation value for a parameter (-1.0 to 1.0)"""
+        if param_name in self._param_definitions:
+            self._modulations[param_name] = max(-1.0, min(1.0, modulation_value))
     
     def get_all_parameters(self) -> Dict[str, Any]:
         """Get all parameter values"""

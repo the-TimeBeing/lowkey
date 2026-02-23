@@ -119,10 +119,16 @@ class LowPassNode(AudioNode):
         
         # Apply filter with state for continuity
         try:
+            # For first sample, initialize state smoothly without the multiplication
+            # which can cause discontinuities
+            if np.all(self._filter_state == 0):
+                # First run: initialize with first sample to avoid DC offset jump
+                self._filter_state = scipy_signal.sosfilt_zi(self._sos) * input_buffer[0]
+            
             output, self._filter_state = scipy_signal.sosfilt(
                 self._sos, 
                 input_buffer, 
-                zi=self._filter_state * input_buffer[0]
+                zi=self._filter_state
             )
             return output.astype(np.float32)
         except Exception:

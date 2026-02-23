@@ -283,7 +283,7 @@ class TestPitchShiftNode:
         
         output = node.process(input_buffer, 44100)
         
-        # Output should be different from input
+        # Output should be different from input (pitch shifted)
         assert not np.allclose(output, input_buffer)
     
     def test_dry_wet_mix(self):
